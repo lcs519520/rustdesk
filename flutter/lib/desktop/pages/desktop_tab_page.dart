@@ -3,6 +3,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/desktop/pages/screen_wall_page.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -31,6 +32,21 @@ class DesktopTabPage extends StatefulWidget {
             key: const ValueKey(kTabLabelSettingPage),
             initialTabkey: initialPage,
           )));
+    } catch (e) {
+      debugPrintStack(label: '$e');
+    }
+  }
+
+  static void onAddScreenWall() {
+    try {
+      final controller = Get.find<DesktopTabController>();
+      controller.add(TabInfo(
+        key: kTabLabelScreenWall,
+        label: '屏幕墙',
+        selectedIcon: Icons.dashboard_customize,
+        unselectedIcon: Icons.dashboard_customize_outlined,
+        page: const ScreenWallPage(key: ValueKey(kTabLabelScreenWall)),
+      ));
     } catch (e) {
       debugPrintStack(label: '$e');
     }
