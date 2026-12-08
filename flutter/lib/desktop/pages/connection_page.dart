@@ -79,36 +79,7 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
               .marginOnly(left: em),
         );
 
-    setupServerWidget() => Flexible(
-          child: Offstage(
-            offstage: !(!_svcStopped.value &&
-                stateGlobal.svcStatus.value == SvcStatus.ready &&
-                _svcIsUsingPublicServer.value),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(', ', style: TextStyle(fontSize: em)),
-                Flexible(
-                  child: InkWell(
-                    onTap: onUsePublicServerGuide,
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            translate('setup_server_tip'),
-                            style: TextStyle(
-                                decoration: TextDecoration.underline,
-                                fontSize: em),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              ],
-            ),
-          ),
-        );
+    setupServerWidget() => const SizedBox.shrink();
 
     basicWidget() => Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -313,13 +284,49 @@ class _ConnectionPageState extends State<ConnectionPage>
             Row(
               children: [
                 Flexible(child: _buildRemoteIDTextField(context)),
+                const SizedBox(width: 8),
                 Tooltip(
-                  message: '屏幕墙',
-                  child: IconButton(
-                    onPressed: DesktopTabPage.onAddScreenWall,
-                    icon: const Icon(Icons.dashboard_customize_outlined),
+                  message: '打开多机屏幕墙',
+                  child: Material(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF3A2D22)
+                        : const Color(0xFFFFF3E4),
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: DesktopTabPage.onAddScreenWall,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.dashboard_customize_rounded,
+                              size: 17,
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFFF5A254)
+                                  : const Color(0xFFE6832E),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '屏幕墙',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? const Color(0xFFF5A254)
+                                    : const Color(0xFFE6832E),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ).marginOnly(right: 12),
               ],
             ).marginOnly(top: 22),
             SizedBox(height: 12),

@@ -1111,9 +1111,7 @@ pub fn get_local_option(key: &str) -> String {
     let v = LocalConfig::get_option(key);
     if key == keys::OPTION_ENABLE_UDP_PUNCH || key == keys::OPTION_ENABLE_IPV6_PUNCH {
         if v.is_empty() {
-            if !is_public(&Config::get_rendezvous_server()) {
-                return "N".to_owned();
-            }
+            return "Y".to_owned();
         }
     }
     v
@@ -2210,12 +2208,18 @@ pub async fn punch_udp(
     socket: Arc<UdpSocket>,
     listen: bool,
 ) -> ResultType<Option<bytes::BytesMut>> {
-    let mut retry_interval = Duration::from_millis(20);
-    const MAX_INTERVAL: Duration = Duration::from_millis(200);
-    const MAX_TIME: Duration = Duration::from_secs(20);
+    let mut retry_interval = Duration::from_millis(15);
+    const MAX_INTERVAL: Duration = Duration::from_millis(100);
+    const MAX_TIME: Duration = Duration::from_secs(25);
     let mut packets_sent = 0;
-    socket.send(&[]).await.ok();
-    packets_sent += 1;
+    // Initial 3-packet burst to open NAT mappings faster on lossy networks
+    for i in 0..3 {
+        if i > 0 {
+            hbb_common::sleep(0.01).await;
+        }
+        socket.send(&[]).await.ok();
+        packets_sent += 1;
+    }
     let mut last_send_time = Instant::now();
     let tm = Instant::now();
     let mut data = [0u8; 1500];
@@ -2232,9 +2236,9 @@ pub async fn punch_udp(
                     socket.send(&[]).await.ok();
                     packets_sent += 1;
 
-                    // Exponentially increase interval to reduce network pressure
+                    // Gentle backoff with tighter ceiling to keep NAT pinholes open
                     retry_interval = std::cmp::min(
-                        Duration::from_millis((retry_interval.as_millis() as f64 * 1.5) as u64),
+                        Duration::from_millis((retry_interval.as_millis() as f64 * 1.25) as u64),
                         MAX_INTERVAL
                     );
                     last_send_time = Instant::now();

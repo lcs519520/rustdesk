@@ -633,7 +633,7 @@ impl RendezvousMediator {
             let local_addr = socket.local_addr();
             // key important here for punch hole to tell my gateway incoming peer is safe.
             // it can not be async here, because local_addr can not be reused, we must close the connection before use it again.
-            allow_err!(socket_client::connect_tcp_local(peer_addr, Some(local_addr), 30).await);
+            allow_err!(socket_client::connect_tcp_local(peer_addr, Some(local_addr), 150).await);
             socket
         };
         let mut msg_out = Message::new();
@@ -659,8 +659,8 @@ impl RendezvousMediator {
         socket.send_to(&data, addr).await?;
         let socket_cloned = socket.clone();
         tokio::spawn(async move {
-            for _ in 0..2 {
-                let tm = (hbb_common::time_based_rand() % 20 + 10) as f32 / 1000.;
+            for _ in 0..3 {
+                let tm = (hbb_common::time_based_rand() % 15 + 10) as f32 / 1000.;
                 hbb_common::sleep(tm).await;
                 socket.send_to(&data, addr).await.ok();
             }

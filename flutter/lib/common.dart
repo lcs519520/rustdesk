@@ -2934,8 +2934,10 @@ int versionCmp(String v1, String v2) {
   return bind.versionToNumber(v: v1) - bind.versionToNumber(v: v2);
 }
 
+const String kCustomWindowTitle = '晚风远程助手';
+
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final name = kCustomWindowTitle;
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
@@ -3655,17 +3657,57 @@ Widget loadLogo() {
       future: rootBundle.load('assets/logo.png'),
       builder: (BuildContext context, AsyncSnapshot<ByteData> snapshot) {
         if (snapshot.hasData) {
-          final image = Image.asset(
-            'assets/logo.png',
-            fit: BoxFit.contain,
-            errorBuilder: (ctx, error, stackTrace) {
-              return Container();
-            },
-          );
-          return Container(
-            constraints: BoxConstraints(maxWidth: 300, maxHeight: 60),
-            child: image,
-          ).marginOnly(left: 12, right: 12, top: 12);
+          final isDark = Theme.of(context).brightness == Brightness.dark;
+          final accentColor =
+              isDark ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
+          final ringBg = isDark
+              ? const Color(0xFF3A2D22)
+              : const Color(0xFFFFF3E4);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: ringBg,
+                  border: Border.all(
+                    color: accentColor.withOpacity(0.32),
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: accentColor.withOpacity(0.16),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: Image.asset(
+                    'assets/logo.png',
+                    width: 42,
+                    height: 42,
+                    fit: BoxFit.contain,
+                    errorBuilder: (ctx, error, stackTrace) {
+                      return Container();
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                kCustomWindowTitle,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                  color: Theme.of(context).textTheme.titleLarge?.color,
+                ),
+              ),
+            ],
+          ).marginOnly(left: 12, right: 12, top: 14, bottom: 2);
         }
         return const Offstage();
       });
