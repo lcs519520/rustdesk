@@ -314,19 +314,19 @@ class _ConnectionPageState extends State<ConnectionPage>
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
         color: Theme.of(context).brightness == Brightness.dark
-            ? const Color(0xFF26211D)
+            ? const Color(0xBA1D293E)
             : Colors.white,
         borderRadius: const BorderRadius.all(Radius.circular(16)),
         border: Border.all(
           color: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF3E362F)
-              : const Color(0xFFEDE2D4),
+              ? const Color(0x3894B8E8)
+              : const Color(0xD8D7E4F4),
         ),
         boxShadow: [
           BoxShadow(
             color: Theme.of(context).brightness == Brightness.dark
                 ? Colors.black.withOpacity(0.22)
-                : const Color(0x0E6B3A0E),
+                : const Color(0x143B6496),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
@@ -342,8 +342,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                   Icons.cast_connected_rounded,
                   size: 16,
                   color: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFF5A254)
-                      : const Color(0xFFE6832E),
+                      ? const Color(0xFF60A5FA)
+                      : const Color(0xFF2575D6),
                 ),
                 const SizedBox(width: 7),
                 Expanded(child: getConnectionPageTitle(context, false)),
@@ -351,8 +351,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                   message: '打开多机屏幕墙实时监控',
                   child: Material(
                     color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFF3A2D22)
-                        : const Color(0xFFFFF3E4),
+                        ? const Color(0x38EC4899)
+                        : const Color(0xF5FFF3F7),
                     borderRadius: BorderRadius.circular(9),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(9),
@@ -368,8 +368,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                               size: 15,
                               color: Theme.of(context).brightness ==
                                       Brightness.dark
-                                  ? const Color(0xFFF5A254)
-                                  : const Color(0xFFE6832E),
+                                  ? const Color(0xFF60A5FA)
+                                  : const Color(0xFF2575D6),
                             ),
                             const SizedBox(width: 5),
                             Text(
@@ -379,8 +379,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                                 fontWeight: FontWeight.w600,
                                 color: Theme.of(context).brightness ==
                                         Brightness.dark
-                                    ? const Color(0xFFF5A254)
-                                    : const Color(0xFFE6832E),
+                                    ? const Color(0xFF60A5FA)
+                                    : const Color(0xFF2575D6),
                               ),
                             ),
                           ],
@@ -559,7 +559,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                   height: 32.0,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFE6832E),
+                      backgroundColor: const Color(0xFF2575D6),
                       foregroundColor: Colors.white,
                       elevation: 0,
                       shape: RoundedRectangleBorder(

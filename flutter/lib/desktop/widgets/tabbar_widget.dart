@@ -7,6 +7,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide TabBarTheme;
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/desktop/widgets/liquid_glass.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/pages/view_camera_page.dart';
@@ -514,8 +515,10 @@ class _DesktopTabState extends State<DesktopTab>
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
           final showBottomDivider = _showTabBarBottomDivider(tabType);
-          return SizedBox(
+          final glass = LiquidGlassColors.of(context);
+          return Container(
             height: _kTabBarHeight,
+            color: glass.titleBarBg,
             child: Column(
               children: [
                 SizedBox(
@@ -524,8 +527,9 @@ class _DesktopTabState extends State<DesktopTab>
                   child: _buildBar(),
                 ),
                 if (showBottomDivider)
-                  const Divider(
+                  Divider(
                     height: 1,
+                    color: glass.titleBarBorder,
                   ),
               ],
             ),
@@ -768,6 +772,56 @@ class WindowActionPanelState extends State<WindowActionPanel> {
             return Offstage();
           }
         }),
+        if (widget.isMainWindow)
+          Builder(builder: (context) {
+            final isDark = Theme.of(context).brightness == Brightness.dark;
+            return Tooltip(
+              message: isDark ? '切换到纯白液态玻璃' : '切换到黑夜液态玻璃',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Material(
+                  color: Colors.transparent,
+                  shape: const CircleBorder(),
+                  child: Ink(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: isDark
+                            ? const [Color(0x403B82F6), Color(0x241D4ED8)]
+                            : const [Color(0xF2EFF7FF), Color(0xE0DCECFD)],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                      border: Border.all(
+                        color: isDark
+                            ? const Color(0x6660A5FA)
+                            : const Color(0xC0A9C9EE),
+                        width: 1,
+                      ),
+                    ),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        MyTheme.changeDarkMode(
+                            isDark ? ThemeMode.light : ThemeMode.dark);
+                      },
+                      child: Icon(
+                        isDark
+                            ? Icons.light_mode_rounded
+                            : Icons.dark_mode_outlined,
+                        size: 14,
+                        color: isDark
+                            ? const Color(0xFF93C5FD)
+                            : const Color(0xFF2575D6),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
         if (widget.tail != null) widget.tail!,
         if (!kUseCompatibleUiMode)
           Row(

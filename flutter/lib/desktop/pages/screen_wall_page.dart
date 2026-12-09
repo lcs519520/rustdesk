@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/desktop/widgets/liquid_glass.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -138,20 +139,21 @@ class _ScreenWallPageState extends State<ScreenWallPage>
     super.build(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor =
-        isDark ? const Color(0xFF1A1715) : const Color(0xFFF7F3ED);
-    final cardColor = isDark ? const Color(0xFF26211D) : Colors.white;
+        isDark ? const Color(0xFF0B111C) : const Color(0xFFEEF4FC);
+    final cardColor = isDark ? const Color(0xBA1D293E) : Colors.white;
     final borderColor =
-        isDark ? const Color(0xFF3A322C) : const Color(0xFFEDE2D4);
+        isDark ? const Color(0x3894B8E8) : const Color(0xD8D7E4F4);
     final accentColor =
-        isDark ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF2575D6);
     final primaryText =
-        isDark ? const Color(0xFFF7F2EC) : const Color(0xFF2C221B);
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B);
     final secondaryText =
-        isDark ? const Color(0xFFA8998E) : const Color(0xFF8C7B6E);
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return Scaffold(
-      backgroundColor: bgColor,
-      body: Padding(
+      backgroundColor: Colors.transparent,
+      body: LiquidGlassBackdrop(
+        child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,8 +166,8 @@ class _ScreenWallPageState extends State<ScreenWallPage>
                   height: 34,
                   decoration: BoxDecoration(
                     color: isDark
-                        ? const Color(0xFF3A2D22)
-                        : const Color(0xFFFFF3E4),
+                        ? const Color(0x3D3B82F6)
+                        : const Color(0xF5EFF7FF),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
@@ -362,6 +364,7 @@ class _ScreenWallPageState extends State<ScreenWallPage>
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -383,7 +386,7 @@ class _ScreenWallPageState extends State<ScreenWallPage>
           minimumSize: const Size(52, 32),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           backgroundColor: active
-              ? (isDark ? const Color(0xFF3A2D22) : const Color(0xFFFFF3E4))
+              ? (isDark ? const Color(0x3D3B82F6) : const Color(0xF5EFF7FF))
               : Colors.transparent,
           foregroundColor: active ? accentColor : secondaryText,
           side: BorderSide(color: active ? accentColor : borderColor),
@@ -616,7 +619,7 @@ class _WallScreenTileState extends State<_WallScreenTile> {
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [Color(0xFF332B25), Color(0xFF231D19)],
+          colors: [Color(0xFF1E2B42), Color(0xFF131C2D)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -648,15 +651,15 @@ class _WallScreenTileState extends State<_WallScreenTile> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF28231F) : Colors.white;
+    final cardColor = isDark ? const Color(0xBA1D293E) : Colors.white;
     final borderColor =
-        isDark ? const Color(0xFF3E362F) : const Color(0xFFEDE2D4);
+        isDark ? const Color(0x3894B8E8) : const Color(0xD8D7E4F4);
     final accentColor =
-        isDark ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF2575D6);
     final primaryText =
-        isDark ? const Color(0xFFF7F2EC) : const Color(0xFF2C221B);
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B);
     final secondaryText =
-        isDark ? const Color(0xFFA8998E) : const Color(0xFF8C7B6E);
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     final peer = widget.peer;
     final name = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
@@ -799,7 +802,7 @@ class _WallScreenTileState extends State<_WallScreenTile> {
                   width: 26,
                   height: 26,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF3A312B),
+                    color: const Color(0xFF344C70),
                     borderRadius: BorderRadius.circular(7),
                   ),
                   padding: const EdgeInsets.all(4),
@@ -914,7 +917,7 @@ class _PeerPickerDialogState extends State<_PeerPickerDialog> {
                       width: 32,
                       height: 32,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF3A312B),
+                        color: const Color(0xFF344C70),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       padding: const EdgeInsets.all(5),
@@ -933,7 +936,7 @@ class _PeerPickerDialogState extends State<_PeerPickerDialog> {
         FilledButton(
           onPressed: () => Navigator.pop(context, _selected),
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFE6832E),
+            backgroundColor: const Color(0xFF2575D6),
             foregroundColor: Colors.white,
           ),
           child: const Text('确定添加'),

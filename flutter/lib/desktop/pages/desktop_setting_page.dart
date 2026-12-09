@@ -1203,8 +1203,8 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             if (usePassword && !isChangePermanentPasswordDisabled())
               _SubButton('Set permanent password', setPasswordDialog,
                   permEnabled && !locked),
-            // if (usePassword)
-            //   hide_cm(!locked).marginOnly(left: _kContentHSubMargin - 6),
+            if (usePassword)
+              hide_cm(!locked).marginOnly(left: _kContentHSubMargin - 6),
             if (usePassword) radios[2],
           ]);
         })));
@@ -1376,8 +1376,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     return ChangeNotifierProvider.value(
         value: gFFI.serverModel,
         child: Consumer<ServerModel>(builder: (context, model, child) {
-          final enableHideCm = model.approveMode == 'password' &&
-              model.verificationMethod == kUsePermanentPassword;
+          final enableHideCm = model.approveMode != 'click';
           onHideCmChanged(bool? b) {
             if (b != null) {
               bind.mainSetOption(
@@ -1386,10 +1385,13 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
           }
 
           return Tooltip(
-              message: enableHideCm ? "" : translate('hide_cm_tip'),
+              message: enableHideCm
+                  ? '开启后对方电脑凭密码连入时不弹出任何提示框或连接悬浮窗'
+                  : '当前为仅点击接受模式，需开启密码连接后才能启用无感连接',
               child: GestureDetector(
-                onTap:
-                    enableHideCm ? () => onHideCmChanged(!model.hideCm) : null,
+                onTap: enabled && enableHideCm
+                    ? () => onHideCmChanged(!model.hideCm)
+                    : null,
                 child: Row(
                   children: [
                     Checkbox(
@@ -1400,7 +1402,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                         .marginOnly(right: 5),
                     Expanded(
                       child: Text(
-                        translate('Hide connection management window'),
+                        '无感连接（隐藏连接提示窗口）',
                         style: TextStyle(
                             color: disabledTextColor(
                                 context, enabled && enableHideCm)),

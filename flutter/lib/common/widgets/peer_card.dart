@@ -306,8 +306,8 @@ class _PeerCardState extends State<_PeerCard>
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: Theme.of(context).brightness == Brightness.dark
-                            ? const [Color(0xFF332B25), Color(0xFF241E1A)]
-                            : const [Color(0xFF473A31), Color(0xFF312720)],
+                            ? const [Color(0xFF1F2D45), Color(0xFF141E30)]
+                            : const [Color(0xFF5375A4), Color(0xFF38547D)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
