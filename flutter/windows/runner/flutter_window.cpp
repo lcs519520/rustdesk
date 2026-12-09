@@ -107,11 +107,28 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (!IsNativeRoundedCorners() && message == WM_NCPAINT) {
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);
+    if (!IsNativeRoundedCorners() && message == WM_GETMINMAXINFO) {
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO mi = {};
+      mi.cbSize = sizeof(mi);
+      if (monitor && GetMonitorInfo(monitor, &mi)) {
+        auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+        info->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left - 8;
+        info->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top - 8;
+        info->ptMaxSize.x = (mi.rcWork.right - mi.rcWork.left) + 16;
+        info->ptMaxSize.y = (mi.rcWork.bottom - mi.rcWork.top) + 17;
+      }
+      return 0;
+    }
     if (result) {
       return *result;
     }

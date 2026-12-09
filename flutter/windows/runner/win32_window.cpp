@@ -209,6 +209,11 @@ bool Win32Window::CreateAndShow(const std::wstring& title,
 
   native_rounded_corners_ = TryEnableWin11RoundedCorners(window);
   if (!native_rounded_corners_) {
+    DWORD style = GetWindowLong(window, GWL_STYLE);
+    style &= ~(WS_CAPTION | WS_BORDER | WS_DLGFRAME);
+    SetWindowLong(window, GWL_STYLE, style);
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     UpdateWin10RoundedRegion(window);
   }
 
@@ -292,6 +297,20 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_NCPAINT: {
+      if (!native_rounded_corners_) {
+        return 0;
+      }
+      break;
+    }
+
+    case WM_NCACTIVATE: {
+      if (!native_rounded_corners_) {
+        return TRUE;
+      }
+      break;
+    }
+
     case WM_WINDOWPOSCHANGED: {
       if (!native_rounded_corners_) {
         UpdateWin10RoundedRegion(hwnd);

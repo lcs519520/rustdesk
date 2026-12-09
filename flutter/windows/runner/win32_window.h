@@ -71,6 +71,8 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  bool IsNativeRoundedCorners() const { return native_rounded_corners_; }
+
  private:
   friend class WindowClassRegistrar;
 
