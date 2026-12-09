@@ -870,7 +870,7 @@ class _DiscoveredPeersViewState extends State<DiscoveredPeersView> {
                                               isFileTransfer: true);
                                           break;
                                         case 'wol':
-                                          bind.mainSendWol(id: peer.id);
+                                          bind.mainWol(id: peer.id);
                                           showToast('已发送局域网开机唤醒包 (WOL)');
                                           break;
                                         case 'remove':
