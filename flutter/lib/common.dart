@@ -4003,7 +4003,10 @@ extension WorkaroundFreezeLinuxMint on Widget {
 
 // Don't use `extension` here, the border looks weird if using `extension` in my test.
 Widget workaroundWindowBorder(BuildContext context, Widget child) {
-  if (!isWin10 || kWindowType == WindowType.Main) {
+  if (!isWin10 ||
+      desktopType == DesktopType.main ||
+      kWindowType == null ||
+      kWindowType == WindowType.Main) {
     return child;
   }
 
