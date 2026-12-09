@@ -63,18 +63,18 @@ fn make_tray() -> hbb_common::ResultType<()> {
     let quit_i = MenuItem::new(translate("Stop service".to_owned()), true, None);
     let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
     tray_menu.append_items(&[&open_i, &quit_i]).ok();
-    let display_name = "晚风远程助手";
+    const DISPLAY_NAME: &str = "晚风远程助手";
     let tooltip = |count: usize| {
         if count == 0 {
             format!(
                 "{} {}",
-                display_name,
+                DISPLAY_NAME,
                 translate("Service is running".to_owned()),
             )
         } else {
             format!(
                 "{} - {}\n{}",
-                display_name,
+                DISPLAY_NAME,
                 translate("Ready".to_owned()),
                 translate("{".to_string() + &format!("{count}") + "} sessions"),
             )

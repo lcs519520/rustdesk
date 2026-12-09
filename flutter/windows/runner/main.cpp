@@ -72,7 +72,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
   }
 
-  std::wstring display_title = L"\u665A\u98CE\u8FDC\u7A0B\u52A9\u624B";
+  static const wchar_t kDisplayTitle[] = {0x665A, 0x98CE, 0x8FDC, 0x7A0B, 0x52A9, 0x624B, 0};
+  std::wstring display_title(kDisplayTitle);
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), display_title.c_str());
   if (hwnd == NULL) {
