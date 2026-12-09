@@ -4,7 +4,9 @@ import 'dart:collection';
 import 'package:dynamic_layouts/dynamic_layouts.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/widgets/liquid_glass.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -490,24 +492,422 @@ class FavoritePeersView extends BasePeersView {
   }
 }
 
-class DiscoveredPeersView extends BasePeersView {
-  DiscoveredPeersView(
-      {Key? key, EdgeInsets? menuPadding, ScrollController? scrollController})
-      : super(
-          key: key,
-          peerTabIndex: PeerTabIndex.lan,
-          peerCardBuilder: (Peer peer) => DiscoveredPeerCard(
-            peer: peer,
-            menuPadding: menuPadding,
-          ),
-        );
+class DiscoveredPeersView extends StatefulWidget {
+  final EdgeInsets? menuPadding;
+  final ScrollController? scrollController;
+
+  const DiscoveredPeersView({Key? key, this.menuPadding, this.scrollController})
+      : super(key: key);
+
+  @override
+  State<DiscoveredPeersView> createState() => _DiscoveredPeersViewState();
+}
+
+class _DiscoveredPeersViewState extends State<DiscoveredPeersView> {
+  bool _scanning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _triggerScan(silent: true);
+  }
+
+  void _triggerScan({bool silent = false}) {
+    if (_scanning) return;
+    setState(() => _scanning = true);
+    bind.mainLoadLanPeers();
+    bind.mainDiscover();
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      if (!mounted) return;
+      bind.mainLoadLanPeers();
+      setState(() => _scanning = false);
+      if (!silent) {
+        final cnt = gFFI.lanPeersModel.peers.length;
+        showToast(cnt > 0
+            ? '已扫描完成，发现 $cnt 台同局域网设备'
+            : '扫描完成，暂未发现其他在线局域网设备');
+      }
+    });
+  }
+
+  IconData _platformIcon(String platform) {
+    final p = platform.toLowerCase();
+    if (p.contains('mac') || p.contains('darwin') || p.contains('ios')) {
+      return Icons.laptop_mac_rounded;
+    }
+    if (p.contains('android')) {
+      return Icons.phone_android_rounded;
+    }
+    if (p.contains('linux')) {
+      return Icons.terminal_rounded;
+    }
+    return Icons.desktop_windows_rounded;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final widget = super.build(context);
-    bind.mainLoadLanPeers();
-    bind.mainDiscover();
-    return widget;
+    final c = LiquidGlassColors.of(context);
+    final isDark = c.isDark;
+
+    return AnimatedBuilder(
+      animation: gFFI.lanPeersModel,
+      builder: (context, _) {
+        return Obx(() {
+          final query = peerSearchText.value.trim().toLowerCase();
+          final allPeers = gFFI.lanPeersModel.peers;
+          final peers = query.isEmpty
+              ? allPeers
+              : allPeers.where((p) {
+                  return p.id.toLowerCase().contains(query) ||
+                      p.hostname.toLowerCase().contains(query) ||
+                      p.username.toLowerCase().contains(query) ||
+                      p.ip.toLowerCase().contains(query) ||
+                      p.alias.toLowerCase().contains(query);
+                }).toList();
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10, right: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '自动发现同局域网在线设备 · 支持零中继 TCP 21118 直连（共 ${peers.length} 台）',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: c.secondaryText,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    LiquidGlassButton(
+                      tone: GlassButtonTone.blue,
+                      height: 28,
+                      radius: 8,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      onTap: _scanning ? null : () => _triggerScan(),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _scanning
+                                ? Icons.sync_rounded
+                                : Icons.radar_rounded,
+                            size: 14,
+                            color: c.accentBlue,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _scanning ? '扫描中...' : '扫描局域网',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.accentBlue,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: peers.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: LiquidGlassCard(
+                            radius: 16,
+                            blur: 8,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 28, vertical: 24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lan_outlined,
+                                  size: 38,
+                                  color: c.accentBlue.withOpacity(0.75),
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  _scanning
+                                      ? '正在搜索局域网内的晚风远程助手...'
+                                      : '暂未发现同局域网设备',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.primaryText,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '请确保对方电脑在同一局域网且已运行晚风远程助手',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: c.secondaryText,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                LiquidGlassButton(
+                                  tone: GlassButtonTone.primary,
+                                  height: 32,
+                                  radius: 9,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  onTap: _scanning ? null : () => _triggerScan(),
+                                  child: Text(
+                                    _scanning ? '扫描中...' : '立即扫描局域网',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: widget.scrollController,
+                        padding: const EdgeInsets.only(right: 12, bottom: 8),
+                        itemCount: peers.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 9),
+                        itemBuilder: (context, index) {
+                          final peer = peers[index];
+                          final displayName = peer.alias.isNotEmpty
+                              ? peer.alias
+                              : (peer.hostname.isNotEmpty
+                                  ? peer.hostname
+                                  : formatID(peer.id));
+                          final hasIp = peer.ip.isNotEmpty;
+                          return GestureDetector(
+                            onDoubleTap: () {
+                              connect(context, hasIp ? peer.ip : peer.id);
+                            },
+                            child: LiquidGlassCard(
+                              radius: 14,
+                              blur: 8,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 11),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(11),
+                                      color: isDark
+                                          ? const Color(0x2E3B82F6)
+                                          : const Color(0xFFEAF3FF),
+                                    ),
+                                    child: Icon(
+                                      _platformIcon(peer.platform),
+                                      size: 20,
+                                      color: c.accentBlue,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              width: 7,
+                                              height: 7,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: peer.online
+                                                    ? const Color(0xFF10B981)
+                                                    : const Color(0xFF94A3B8),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Flexible(
+                                              child: Text(
+                                                displayName,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: c.primaryText,
+                                                ),
+                                              ),
+                                            ),
+                                            if (peer.username.isNotEmpty) ...[
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: Text(
+                                                  '(${peer.username})',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: c.secondaryText,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              'ID: ${formatID(peer.id)}',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.secondaryText,
+                                              ),
+                                            ),
+                                            if (hasIp)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 1.5),
+                                                decoration: BoxDecoration(
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  color: isDark
+                                                      ? const Color(0x2610B981)
+                                                      : const Color(0xFFE8FBF3),
+                                                  border: Border.all(
+                                                    color: isDark
+                                                        ? const Color(
+                                                            0x4D34D399)
+                                                        : const Color(
+                                                            0xFFB4E9D2),
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  'LAN ${peer.ip}',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: isDark
+                                                        ? const Color(
+                                                            0xFF6EE7B7)
+                                                        : const Color(
+                                                            0xFF059669),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (hasIp) ...[
+                                    LiquidGlassButton(
+                                      tooltip: '通过局域网 IP (${peer.ip}) TCP 直连',
+                                      tone: GlassButtonTone.primary,
+                                      height: 30,
+                                      radius: 8,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 11),
+                                      onTap: () => connect(context, peer.ip),
+                                      child: const Text(
+                                        'IP 直连',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  LiquidGlassButton(
+                                    tooltip: '通过设备 ID 连接',
+                                    tone: hasIp
+                                        ? GlassButtonTone.blue
+                                        : GlassButtonTone.primary,
+                                    height: 30,
+                                    radius: 8,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10),
+                                    onTap: () => connect(context, peer.id),
+                                    child: Text(
+                                      'ID 连接',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: hasIp
+                                            ? c.accentBlue
+                                            : Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  PopupMenuButton<String>(
+                                    tooltip: '更多操作',
+                                    padding: EdgeInsets.zero,
+                                    icon: Icon(
+                                      Icons.more_vert_rounded,
+                                      size: 18,
+                                      color: c.secondaryText,
+                                    ),
+                                    onSelected: (action) async {
+                                      switch (action) {
+                                        case 'file':
+                                          connect(context,
+                                              hasIp ? peer.ip : peer.id,
+                                              isFileTransfer: true);
+                                          break;
+                                        case 'wol':
+                                          bind.mainSendWol(id: peer.id);
+                                          showToast('已发送局域网开机唤醒包 (WOL)');
+                                          break;
+                                        case 'remove':
+                                          bind.mainRemoveDiscovered(
+                                              id: peer.id);
+                                          bind.mainLoadLanPeers();
+                                          showToast('已从局域网列表移除');
+                                          break;
+                                      }
+                                    },
+                                    itemBuilder: (context) => [
+                                      const PopupMenuItem(
+                                        value: 'file',
+                                        child: Text('文件传输'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'wol',
+                                        child: Text('局域网唤醒 (WOL)'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'remove',
+                                        child: Text('移除此记录'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          );
+        });
+      },
+    );
   }
 }
 

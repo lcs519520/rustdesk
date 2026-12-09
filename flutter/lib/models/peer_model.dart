@@ -22,6 +22,7 @@ class Peer {
   String device_group_name;
   String note;
   bool? sameServer;
+  String ip;
 
   String getId() {
     if (alias != '') {
@@ -45,7 +46,9 @@ class Peer {
         loginName = json['loginName'] ?? '',
         device_group_name = json['device_group_name'] ?? '',
         note = json['note'] is String ? json['note'] : '',
-        sameServer = json['same_server'];
+        sameServer = json['same_server'],
+        ip = json['ip'] is String ? json['ip'] : '',
+        online = json['online'] == true || json['online'] == 'true';
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -64,6 +67,7 @@ class Peer {
       'device_group_name': device_group_name,
       'note': note,
       'same_server': sameServer,
+      'ip': ip,
     };
   }
 
@@ -109,6 +113,7 @@ class Peer {
     required this.device_group_name,
     required this.note,
     this.sameServer,
+    this.ip = '',
   });
 
   Peer.loading()
@@ -142,7 +147,8 @@ class Peer {
         rdpUsername == other.rdpUsername &&
         device_group_name == other.device_group_name &&
         loginName == other.loginName &&
-        note == other.note;
+        note == other.note &&
+        ip == other.ip;
   }
 
   Peer.copy(Peer other)
@@ -161,7 +167,8 @@ class Peer {
             loginName: other.loginName,
             device_group_name: other.device_group_name,
             note: other.note,
-            sameServer: other.sameServer);
+            sameServer: other.sameServer,
+            ip: other.ip);
 }
 
 enum UpdateEvent { online, load }

@@ -14,6 +14,7 @@ import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
+import 'package:flutter_hbb/models/peer_tab_model.dart';
 
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
@@ -206,6 +207,10 @@ class _ConnectionPageState extends State<ConnectionPage>
     Get.put<TextEditingController>(_idEditingController);
     Get.put<IDTextEditingController>(_idController);
     windowManager.addListener(this);
+    if (!isWeb) {
+      bind.mainLoadLanPeers();
+      bind.mainDiscover();
+    }
   }
 
   @override
@@ -347,6 +352,69 @@ class _ConnectionPageState extends State<ConnectionPage>
                 ),
                 const SizedBox(width: 7),
                 Expanded(child: getConnectionPageTitle(context, false)),
+                if (!isWeb)
+                  AnimatedBuilder(
+                    animation: gFFI.lanPeersModel,
+                    builder: (context, _) {
+                      final lanCount = gFFI.lanPeersModel.peers.length;
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      return Tooltip(
+                        message: '查看并扫描同局域网在线设备（支持 TCP 21118 直连）',
+                        child: Material(
+                          color: isDark
+                              ? const Color(0x3D3B82F6)
+                              : const Color(0xF5F1F8FF),
+                          borderRadius: BorderRadius.circular(9),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: () {
+                              gFFI.peerTabModel
+                                  .setCurrentTab(PeerTabIndex.lan.index);
+                              bind.mainLoadLanPeers();
+                              bind.mainDiscover();
+                              showToast('正在扫描局域网设备...');
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: isDark
+                                      ? const Color(0x5260A5FA)
+                                      : const Color(0xB8AACBEE),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.lan_rounded,
+                                    size: 14,
+                                    color: isDark
+                                        ? const Color(0xFF60A5FA)
+                                        : const Color(0xFF2575D6),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    lanCount > 0 ? '局域网 ($lanCount)' : '局域网',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? const Color(0xFF60A5FA)
+                                          : const Color(0xFF2575D6),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ).marginOnly(right: 8),
                 Tooltip(
                   message: '打开多机屏幕墙实时监控',
                   child: Material(

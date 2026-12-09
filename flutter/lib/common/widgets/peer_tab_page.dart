@@ -11,6 +11,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
+import 'package:flutter_hbb/desktop/widgets/liquid_glass.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
@@ -134,55 +135,161 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
+  String _shortTabLabel(int t) {
+    switch (t) {
+      case 0:
+        return '最近连接';
+      case 1:
+        return '收藏';
+      case 2:
+        return '局域网设备';
+      case 3:
+        return '地址簿';
+      case 4:
+        return '群组';
+      default:
+        return '';
+    }
+  }
+
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
+    final glass = LiquidGlassColors.of(context);
+    final isDark = glass.isDark;
     var counter = -1;
-    return ReorderableListView(
-        buildDefaultDragHandles: false,
-        onReorder: model.reorder,
-        scrollDirection: Axis.horizontal,
-        physics: NeverScrollableScrollPhysics(),
-        children: model.visibleEnabledOrderedIndexs.map((t) {
-          final selected = model.currentTab == t;
-          final color = selected
-              ? MyTheme.tabbar(context).selectedTextColor
-              : MyTheme.tabbar(context).unSelectedTextColor
-            ?..withOpacity(0.5);
-          final hover = false.obs;
-          final deco = BoxDecoration(
-              color: Theme.of(context).colorScheme.background,
-              borderRadius: BorderRadius.circular(6));
-          final decoBorder = BoxDecoration(
-              border: Border(
-            bottom: BorderSide(width: 2, color: color!),
-          ));
-          counter += 1;
-          return ReorderableDragStartListener(
-              key: ValueKey(t),
-              index: counter,
-              child: Obx(() => Tooltip(
-                    preferBelow: false,
-                    message: model.tabTooltip(t),
-                    onTriggered: isMobile ? mobileShowTabVisibilityMenu : null,
-                    child: InkWell(
-                      child: Container(
-                        decoration: (hover.value
-                            ? (selected ? decoBorder : deco)
-                            : (selected ? decoBorder : null)),
-                        child: Icon(model.tabIcon(t), color: color)
-                            .paddingSymmetric(horizontal: 4),
-                      ).paddingSymmetric(horizontal: 4),
-                      onTap: isOptionFixed(kOptionPeerTabIndex)
-                          ? null
-                          : () async {
-                              await handleTabSelection(t);
-                              await bind.setLocalFlutterOption(
-                                  k: kOptionPeerTabIndex, v: t.toString());
-                            },
-                      onHover: (value) => hover.value = value,
-                    ),
-                  )));
-        }).toList());
+    return AnimatedBuilder(
+      animation: gFFI.lanPeersModel,
+      builder: (context, _) {
+        counter = -1;
+        return ReorderableListView(
+            buildDefaultDragHandles: false,
+            onReorder: model.reorder,
+            scrollDirection: Axis.horizontal,
+            physics: NeverScrollableScrollPhysics(),
+            children: model.visibleEnabledOrderedIndexs.map((t) {
+              final selected = model.currentTab == t;
+              final hover = false.obs;
+              final lanCount = t == PeerTabIndex.lan.index
+                  ? gFFI.lanPeersModel.peers.length
+                  : 0;
+              counter += 1;
+              return ReorderableDragStartListener(
+                  key: ValueKey(t),
+                  index: counter,
+                  child: Obx(() => Tooltip(
+                        preferBelow: false,
+                        message: model.tabTooltip(t),
+                        onTriggered:
+                            isMobile ? mobileShowTabVisibilityMenu : null,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: EdgeInsets.symmetric(
+                                horizontal: (isDesktop || isWebDesktop)
+                                    ? 10
+                                    : 6,
+                                vertical: 4),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(9),
+                              gradient: selected
+                                  ? LinearGradient(
+                                      colors: isDark
+                                          ? const [
+                                              Color(0x453B82F6),
+                                              Color(0x282563EB)
+                                            ]
+                                          : const [
+                                              Color(0xF5ECF5FF),
+                                              Color(0xE8D8EAFF)
+                                            ],
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                    )
+                                  : null,
+                              color: selected
+                                  ? null
+                                  : (hover.value
+                                      ? (isDark
+                                          ? const Color(0x1F94B8E8)
+                                          : const Color(0x88EBF3FD))
+                                      : Colors.transparent),
+                              border: Border.all(
+                                color: selected
+                                    ? (isDark
+                                        ? const Color(0x6660A5FA)
+                                        : const Color(0xB8A6C8F0))
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  t == PeerTabIndex.lan.index
+                                      ? Icons.lan_rounded
+                                      : model.tabIcon(t),
+                                  size: 15,
+                                  color: selected
+                                      ? glass.accentBlue
+                                      : glass.secondaryText,
+                                ),
+                                if (isDesktop || isWebDesktop) ...[
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    _shortTabLabel(t),
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: selected
+                                          ? glass.accentBlue
+                                          : glass.secondaryText,
+                                    ),
+                                  ),
+                                ],
+                                if (lanCount > 0) ...[
+                                  const SizedBox(width: 5),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 5.5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      color: selected
+                                          ? glass.accentBlue
+                                          : (isDark
+                                              ? const Color(0x3394A3B8)
+                                              : const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: Text(
+                                      '$lanCount',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: selected
+                                            ? Colors.white
+                                            : glass.secondaryText,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          onTap: isOptionFixed(kOptionPeerTabIndex)
+                              ? null
+                              : () async {
+                                  await handleTabSelection(t);
+                                  await bind.setLocalFlutterOption(
+                                      k: kOptionPeerTabIndex, v: t.toString());
+                                },
+                          onHover: (value) => hover.value = value,
+                        ),
+                      )));
+            }).toList());
+      },
+    );
   }
 
   Widget _createPeersView() {

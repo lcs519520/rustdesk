@@ -762,11 +762,20 @@ pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
         .peers
         .iter()
         .map(|peer| {
+            let lan_ip = peer
+                .ip_mac
+                .keys()
+                .find(|ip| ip.contains('.') && !ip.starts_with("127."))
+                .or_else(|| peer.ip_mac.keys().next())
+                .cloned()
+                .unwrap_or_default();
             HashMap::<&str, String>::from_iter([
                 ("id", peer.id.clone()),
                 ("username", peer.username.clone()),
                 ("hostname", peer.hostname.clone()),
                 ("platform", peer.platform.clone()),
+                ("ip", lan_ip),
+                ("online", peer.online.to_string()),
             ])
         })
         .collect()
