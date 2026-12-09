@@ -126,30 +126,58 @@ static bool TryEnableWin11RoundedCorners(HWND hwnd) {
   return ok;
 }
 
-static void UpdateWin10RoundedRegion(HWND hwnd) {
+void Win32Window::UpdateWin10RoundedRegion(HWND hwnd) {
   if (!hwnd || !IsWindow(hwnd)) {
     return;
   }
-  if (IsZoomed(hwnd)) {
-    SetWindowRgn(hwnd, nullptr, TRUE);
+  const bool zoomed = IsZoomed(hwnd) != FALSE;
+  if (zoomed) {
+    if (!has_rgn_applied_ || !last_rgn_zoomed_) {
+      SetWindowRgn(hwnd, nullptr, TRUE);
+      last_rgn_zoomed_ = true;
+      has_rgn_applied_ = true;
+    }
     return;
   }
-  RECT rect = {};
-  if (!GetWindowRect(hwnd, &rect)) {
+  RECT win_rect = {};
+  RECT client_rect = {};
+  if (!GetWindowRect(hwnd, &win_rect) || !GetClientRect(hwnd, &client_rect)) {
     return;
   }
-  const int width = rect.right - rect.left;
-  const int height = rect.bottom - rect.top;
-  if (width <= 0 || height <= 0) {
+  POINT top_left = {client_rect.left, client_rect.top};
+  if (!ClientToScreen(hwnd, &top_left)) {
     return;
   }
+  const int client_w = client_rect.right - client_rect.left;
+  const int client_h = client_rect.bottom - client_rect.top;
+  if (client_w <= 0 || client_h <= 0) {
+    return;
+  }
+  const int left = top_left.x - win_rect.left;
+  const int top = top_left.y - win_rect.top;
+  const int right = left + client_w;
+  const int bottom = top + client_h;
+
   HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  int corner_diameter = static_cast<int>(24.0 * (dpi / 96.0) + 0.5);
-  HRGN rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, corner_diameter,
-                                corner_diameter);
+  const int corner_diameter = static_cast<int>(24.0 * (dpi / 96.0) + 0.5);
+
+  if (has_rgn_applied_ && !last_rgn_zoomed_ &&
+      last_rgn_rect_.left == left && last_rgn_rect_.top == top &&
+      last_rgn_rect_.right == right && last_rgn_rect_.bottom == bottom &&
+      last_rgn_diam_ == corner_diameter) {
+    return;
+  }
+
+  HRGN rgn = CreateRoundRectRgn(left, top, right + 1, bottom + 1,
+                                corner_diameter, corner_diameter);
   if (rgn) {
-    if (SetWindowRgn(hwnd, rgn, TRUE) == 0) {
+    if (SetWindowRgn(hwnd, rgn, TRUE) != 0) {
+      last_rgn_rect_ = {left, top, right, bottom};
+      last_rgn_diam_ = corner_diameter;
+      last_rgn_zoomed_ = false;
+      has_rgn_applied_ = true;
+    } else {
       DeleteObject(rgn);
     }
   }
@@ -264,6 +292,13 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_WINDOWPOSCHANGED: {
+      if (!native_rounded_corners_) {
+        UpdateWin10RoundedRegion(hwnd);
+      }
+      break;
+    }
+
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {

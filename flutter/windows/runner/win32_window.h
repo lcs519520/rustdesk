@@ -89,6 +89,12 @@ class Win32Window {
 
   bool quit_on_close_ = false;
   bool native_rounded_corners_ = false;
+  RECT last_rgn_rect_ = {0, 0, 0, 0};
+  int last_rgn_diam_ = 0;
+  bool last_rgn_zoomed_ = false;
+  bool has_rgn_applied_ = false;
+
+  void UpdateWin10RoundedRegion(HWND hwnd);
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;
