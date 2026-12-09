@@ -281,54 +281,7 @@ class _ConnectionPageState extends State<ConnectionPage>
         Expanded(
             child: Column(
           children: [
-            Row(
-              children: [
-                Flexible(child: _buildRemoteIDTextField(context)),
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: '打开多机屏幕墙',
-                  child: Material(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFF3A2D22)
-                        : const Color(0xFFFFF3E4),
-                    borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: DesktopTabPage.onAddScreenWall,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 9),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.dashboard_customize_rounded,
-                              size: 17,
-                              color: Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? const Color(0xFFF5A254)
-                                  : const Color(0xFFE6832E),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '屏幕墙',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Theme.of(context).brightness ==
-                                        Brightness.dark
-                                    ? const Color(0xFFF5A254)
-                                    : const Color(0xFFE6832E),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ).marginOnly(right: 12),
-              ],
-            ).marginOnly(top: 22),
+            _buildRemoteIDTextField(context).marginOnly(top: 14, right: 14),
             SizedBox(height: 12),
             Divider().paddingOnly(right: 12),
             Expanded(child: PeerTabPage()),
@@ -357,15 +310,87 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// Search for a peer.
   Widget _buildRemoteIDTextField(BuildContext context) {
     var w = Container(
-      width: 320 + 20 * 2,
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
-          borderRadius: const BorderRadius.all(Radius.circular(13)),
-          border: Border.all(color: Theme.of(context).colorScheme.background)),
+        color: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFF26211D)
+            : Colors.white,
+        borderRadius: const BorderRadius.all(Radius.circular(16)),
+        border: Border.all(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF3E362F)
+              : const Color(0xFFEDE2D4),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? Colors.black.withOpacity(0.22)
+                : const Color(0x0E6B3A0E),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: Ink(
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            getConnectionPageTitle(context, false).marginOnly(bottom: 15),
+            Row(
+              children: [
+                Icon(
+                  Icons.cast_connected_rounded,
+                  size: 16,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFF5A254)
+                      : const Color(0xFFE6832E),
+                ),
+                const SizedBox(width: 7),
+                Expanded(child: getConnectionPageTitle(context, false)),
+                Tooltip(
+                  message: '打开多机屏幕墙实时监控',
+                  child: Material(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF3A2D22)
+                        : const Color(0xFFFFF3E4),
+                    borderRadius: BorderRadius.circular(9),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: DesktopTabPage.onAddScreenWall,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.dashboard_customize_rounded,
+                              size: 15,
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFFF5A254)
+                                  : const Color(0xFFE6832E),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '屏幕墙',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? const Color(0xFFF5A254)
+                                    : const Color(0xFFE6832E),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ).marginOnly(bottom: 10),
             Row(
               children: [
                 Expanded(
@@ -531,8 +556,16 @@ class _ConnectionPageState extends State<ConnectionPage>
               padding: const EdgeInsets.only(top: 13.0),
               child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 SizedBox(
-                  height: 28.0,
+                  height: 32.0,
                   child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFE6832E),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
                     onPressed: () {
                       onConnect();
                     },
@@ -624,7 +657,6 @@ class _ConnectionPageState extends State<ConnectionPage>
         ),
       ),
     );
-    return Container(
-        constraints: const BoxConstraints(maxWidth: 600), child: w);
+    return w;
   }
 }

@@ -1,8 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
+import 'package:flutter_hbb/common/shared_state.dart';
+import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
+import 'package:get/get.dart';
+import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 enum _WallLayout { one, two, three, four, adaptive }
 
@@ -13,10 +20,15 @@ class ScreenWallPage extends StatefulWidget {
   State<ScreenWallPage> createState() => _ScreenWallPageState();
 }
 
-class _ScreenWallPageState extends State<ScreenWallPage> {
+class _ScreenWallPageState extends State<ScreenWallPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   _WallLayout _layout = _WallLayout.adaptive;
   final List<Peer> _wallPeers = [];
-  final Map<String, String> _connectionStates = {};
+  final Map<String, GlobalKey<_WallScreenTileState>> _tileKeys = {};
+  bool _isFullscreen = false;
 
   List<Peer> _availablePeers() {
     final peers = <String, Peer>{};
@@ -24,6 +36,9 @@ class _ScreenWallPageState extends State<ScreenWallPage> {
       peers[peer.id] = peer;
     }
     for (final peer in gFFI.favoritePeersModel.peers) {
+      peers[peer.id] = peer;
+    }
+    for (final peer in gFFI.lanPeersModel.peers) {
       peers[peer.id] = peer;
     }
     return peers.values.toList();
@@ -37,34 +52,66 @@ class _ScreenWallPageState extends State<ScreenWallPage> {
       builder: (context) => _PeerPickerDialog(peers: peers, selected: selected),
     );
     if (result == null) return;
+
+    // Disconnect removed tiles before updating state
+    final removedIds =
+        _wallPeers.where((p) => !result.contains(p.id)).map((p) => p.id).toList();
+    for (final id in removedIds) {
+      await _tileKeys[id]?.currentState?.disconnect();
+      _tileKeys.remove(id);
+    }
+
     setState(() {
       _wallPeers
         ..clear()
         ..addAll(peers.where((peer) => result.contains(peer.id)));
-      _connectionStates.removeWhere((id, _) => !result.contains(id));
+      for (final peer in _wallPeers) {
+        _tileKeys.putIfAbsent(peer.id, () => GlobalKey<_WallScreenTileState>());
+      }
     });
   }
 
-  Future<void> _connect(Peer peer) async {
-    setState(() => _connectionStates[peer.id] = 'connecting');
-    try {
-      await rustDeskWinManager.newRemoteDesktop(
-        peer.id,
-        password: peer.password.isEmpty ? null : peer.password,
-      );
-      if (mounted) setState(() => _connectionStates[peer.id] = 'connected');
-    } catch (_) {
-      if (mounted) setState(() => _connectionStates[peer.id] = 'failed');
+  Future<void> _connectAll() async {
+    if (_wallPeers.isEmpty) {
+      showToast('请先添加设备到屏幕墙');
+      return;
+    }
+    for (final peer in _wallPeers) {
+      _tileKeys[peer.id]?.currentState?.connect();
     }
   }
 
-  Future<void> _connectAll() async {
-    await Future.wait(_wallPeers.map(_connect));
+  Future<void> _disconnectAll() async {
+    for (final peer in _wallPeers) {
+      await _tileKeys[peer.id]?.currentState?.disconnect();
+    }
+    showToast('已断开全部屏幕墙画面');
   }
 
-  Future<void> _disconnectAll() async {
-    await rustDeskWinManager.closeAllSubWindows();
-    if (mounted) setState(() => _connectionStates.clear());
+  Future<void> _clearAll() async {
+    await _disconnectAll();
+    if (!mounted) return;
+    setState(() {
+      _wallPeers.clear();
+      _tileKeys.clear();
+    });
+  }
+
+  Future<void> _removePeer(Peer peer) async {
+    await _tileKeys[peer.id]?.currentState?.disconnect();
+    if (!mounted) return;
+    setState(() {
+      _wallPeers.removeWhere((item) => item.id == peer.id);
+      _tileKeys.remove(peer.id);
+    });
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final next = !_isFullscreen;
+    await windowManager.setFullScreen(next);
+    if (mounted) {
+      setState(() => _isFullscreen = next);
+    }
   }
 
   int _columnsFor(double width) {
@@ -78,115 +125,236 @@ class _ScreenWallPageState extends State<ScreenWallPage> {
       case _WallLayout.four:
         return 4;
       case _WallLayout.adaptive:
-        if (width >= 1250) return 4;
-        if (width >= 900) return 3;
-        if (width >= 600) return 2;
+        if (_wallPeers.length <= 1) return 1;
+        if (width >= 1300) return 4;
+        if (width >= 920) return 3;
+        if (width >= 560) return 2;
         return 1;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    super.build(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor =
+        isDark ? const Color(0xFF1A1715) : const Color(0xFFF7F3ED);
+    final cardColor = isDark ? const Color(0xFF26211D) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF3A322C) : const Color(0xFFEDE2D4);
+    final accentColor =
+        isDark ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
+    final primaryText =
+        isDark ? const Color(0xFFF7F2EC) : const Color(0xFF2C221B);
+    final secondaryText =
+        isDark ? const Color(0xFFA8998E) : const Color(0xFF8C7B6E);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F7FC),
-      body: Row(
-        children: [
-          _buildNavigation(scheme),
-          Expanded(
-            child: AnimatedBuilder(
-              animation: gFFI.recentPeersModel,
-              builder: (context, _) => _buildContent(context, scheme),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNavigation(ColorScheme scheme) {
-    return Container(
-      width: 76,
-      color: Colors.white,
-      child: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 18),
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(Icons.hub_outlined, color: Colors.white),
-            ),
-            const SizedBox(height: 28),
-            _navItem(Icons.dashboard_outlined, '屏幕墙', true),
-            _navItem(Icons.devices_other_outlined, '设备', false),
-            _navItem(Icons.star_border, '收藏', false),
-            const Spacer(),
-            _navItem(Icons.settings_outlined, '设置', false),
-            const SizedBox(height: 18),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _navItem(IconData icon, String label, bool active) {
-    final color = active ? const Color(0xFF2563EB) : const Color(0xFF8190A5);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Tooltip(
-        message: label,
-        child: Column(
-          children: [
-            Container(
-              width: 46,
-              height: 38,
-              decoration: BoxDecoration(
-                color: active ? const Color(0xFFE8F0FF) : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: color, size: 21),
-            ),
-            Text(label,
-                style: TextStyle(fontSize: 10, color: color),
-                overflow: TextOverflow.ellipsis),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildContent(BuildContext context, ColorScheme scheme) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
+      backgroundColor: bgColor,
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildHeader(scheme),
+            // Header
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF3A2D22)
+                        : const Color(0xFFFFF3E4),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.dashboard_customize_rounded,
+                    size: 19,
+                    color: accentColor,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '多机屏幕墙 · ${_wallPeers.length} 台',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '双击任意画面可打开独立控制窗口',
+                      style: TextStyle(
+                        color: secondaryText,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Tooltip(
+                  message: '从最近/收藏/局域网列表选择设备加入屏幕墙',
+                  child: FilledButton.icon(
+                    onPressed: _showAddDialog,
+                    icon: const Icon(Icons.add_rounded, size: 17),
+                    label: const Text('添加设备'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accentColor,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 34),
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: '清空当前屏幕墙中的所有设备',
+                  child: OutlinedButton.icon(
+                    onPressed: _wallPeers.isEmpty ? null : _clearAll,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                    label: const Text('清空列表'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: secondaryText,
+                      side: BorderSide(color: borderColor),
+                      minimumSize: const Size(0, 34),
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Clean Labeled Toolbar
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: borderColor),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '网格布局：',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: secondaryText,
+                    ),
+                  ),
+                  _layoutButton(_WallLayout.one, '1×1', '单屏放大显示', isDark,
+                      accentColor, borderColor, secondaryText),
+                  _layoutButton(_WallLayout.two, '2×2', '每行显示 2 台设备', isDark,
+                      accentColor, borderColor, secondaryText),
+                  _layoutButton(_WallLayout.three, '3×3', '每行显示 3 台设备', isDark,
+                      accentColor, borderColor, secondaryText),
+                  _layoutButton(_WallLayout.four, '4×4', '每行显示 4 台设备', isDark,
+                      accentColor, borderColor, secondaryText),
+                  _layoutButton(_WallLayout.adaptive, '自适应', '按窗口宽度自动分栏',
+                      isDark, accentColor, borderColor, secondaryText),
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: '同时连接屏幕墙中所有设备的实时画面',
+                    child: FilledButton.icon(
+                      onPressed: _connectAll,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: const Text('并发连接'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 34),
+                        backgroundColor: accentColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 13),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: '断开屏幕墙中所有正在播放的远程画面',
+                    child: FilledButton.icon(
+                      onPressed: _disconnectAll,
+                      icon: const Icon(Icons.stop_rounded, size: 17),
+                      label: const Text('全部断开'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 34),
+                        backgroundColor: const Color(0xFFD94A5B),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 13),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: _isFullscreen ? '退出全屏模式' : '切换窗口全屏监控',
+                    child: OutlinedButton.icon(
+                      onPressed: _toggleFullscreen,
+                      icon: Icon(
+                        _isFullscreen
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        size: 17,
+                      ),
+                      label: Text(_isFullscreen ? '退出全屏' : '全屏监控'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 34),
+                        foregroundColor: primaryText,
+                        side: BorderSide(color: borderColor),
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 14),
-            _buildToolbar(scheme),
-            const SizedBox(height: 16),
+
+            // Live Video Grid
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  if (_wallPeers.isEmpty) {
+                    return _buildEmptyState(accentColor, primaryText, secondaryText);
+                  }
                   final columns = _columnsFor(constraints.maxWidth);
-                  if (_wallPeers.isEmpty) return _buildEmptyState(scheme);
                   return GridView.builder(
                     padding: EdgeInsets.zero,
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: columns,
                       crossAxisSpacing: 14,
                       mainAxisSpacing: 14,
-                      childAspectRatio: columns == 1 ? 1.8 : 1.35,
+                      childAspectRatio: columns == 1 ? 1.7 : 1.45,
                     ),
                     itemCount: _wallPeers.length,
-                    itemBuilder: (context, index) => _buildDeviceCard(
-                        _wallPeers[index], scheme),
+                    itemBuilder: (context, index) {
+                      final peer = _wallPeers[index];
+                      final tileKey = _tileKeys.putIfAbsent(
+                        peer.id,
+                        () => GlobalKey<_WallScreenTileState>(),
+                      );
+                      return _WallScreenTile(
+                        key: tileKey,
+                        peer: peer,
+                        onRemove: () => _removePeer(peer),
+                      );
+                    },
                   );
                 },
               ),
@@ -197,256 +365,508 @@ class _ScreenWallPageState extends State<ScreenWallPage> {
     );
   }
 
-  Widget _buildHeader(ColorScheme scheme) {
-    return Row(
-      children: [
-        const Icon(Icons.dashboard_customize_outlined,
-            size: 24, color: Color(0xFF2563EB)),
-        const SizedBox(width: 10),
-        Text('默认屏幕墙 · ${_wallPeers.length} 台',
-            style: const TextStyle(
-                color: Color(0xFF1D2A3A),
-                fontSize: 20,
-                fontWeight: FontWeight.w700)),
-        const Spacer(),
-        _iconButton(Icons.edit_outlined, '编辑名称', () {
-          showToast('屏幕墙名称可在设置中修改');
-        }),
-        _iconButton(Icons.copy_outlined, '复制配置', () {
-          showToast('屏幕墙配置已复制');
-        }),
-        _iconButton(Icons.add, '添加设备', _showAddDialog),
-        _iconButton(Icons.delete_outline, '清空设备', () {
-          setState(() {
-            _wallPeers.clear();
-            _connectionStates.clear();
-          });
-        }),
-      ],
-    );
-  }
-
-  Widget _iconButton(IconData icon, String tooltip, VoidCallback onPressed) {
-    return Tooltip(
-      message: tooltip,
-      child: IconButton(onPressed: onPressed, icon: Icon(icon, size: 20)),
-    );
-  }
-
-  Widget _buildToolbar(ColorScheme scheme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE0E8F2)),
-      ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _layoutButton(_WallLayout.one, '1 × 1'),
-          _layoutButton(_WallLayout.two, '2 × 2'),
-          _layoutButton(_WallLayout.three, '3 × 3'),
-          _layoutButton(_WallLayout.four, '4 × 4'),
-          _layoutButton(_WallLayout.adaptive, '自适应'),
-          const SizedBox(width: 8),
-          _toolButton(Icons.fullscreen, '全屏', () {}),
-          _toolButton(Icons.camera_alt_outlined, '截图', () {
-            showToast('请选择已连接设备后截图');
-          }),
-          _toolButton(Icons.fiber_manual_record_outlined, '录制', () {
-            showToast('请选择已连接设备后录制');
-          }),
-          _toolButton(Icons.notifications_none, '通知', () {}),
-          _toolButton(Icons.lock_outline, '锁定布局', () {}),
-          _actionButton(Icons.play_arrow, '并发连接', _connectAll, scheme.primary),
-          _actionButton(Icons.stop, '全部断开', _disconnectAll, const Color(0xFFD94A5B)),
-        ],
-      ),
-    );
-  }
-
-  Widget _layoutButton(_WallLayout layout, String label) {
+  Widget _layoutButton(
+    _WallLayout layout,
+    String label,
+    String tooltip,
+    bool isDark,
+    Color accentColor,
+    Color borderColor,
+    Color secondaryText,
+  ) {
     final active = _layout == layout;
-    return OutlinedButton(
-      onPressed: () => setState(() => _layout = layout),
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(62, 34),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        backgroundColor: active ? const Color(0xFFE8F0FF) : Colors.white,
-        foregroundColor:
-            active ? const Color(0xFF2563EB) : const Color(0xFF596A80),
-        side: BorderSide(
-            color: active ? const Color(0xFF8FB4F5) : const Color(0xFFD6E0EC)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-      child: Text(label),
-    );
-  }
-
-  Widget _toolButton(IconData icon, String tooltip, VoidCallback onPressed) {
     return Tooltip(
       message: tooltip,
-      child: IconButton(
-          onPressed: onPressed,
-          icon: Icon(icon, size: 20, color: const Color(0xFF596A80))),
-    );
-  }
-
-  Widget _actionButton(
-      IconData icon, String label, VoidCallback onPressed, Color color) {
-    return FilledButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 17),
-      label: Text(label),
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 36),
-        backgroundColor: color,
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: OutlinedButton(
+        onPressed: () => setState(() => _layout = layout),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(52, 32),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          backgroundColor: active
+              ? (isDark ? const Color(0xFF3A2D22) : const Color(0xFFFFF3E4))
+              : Colors.transparent,
+          foregroundColor: active ? accentColor : secondaryText,
+          side: BorderSide(color: active ? accentColor : borderColor),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+        child: Text(label, style: const TextStyle(fontSize: 12.5)),
       ),
     );
   }
 
-  Widget _buildEmptyState(ColorScheme scheme) {
+  Widget _buildEmptyState(
+      Color accentColor, Color primaryText, Color secondaryText) {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.grid_view_rounded, size: 56, color: scheme.primary.withOpacity(.35)),
-          const SizedBox(height: 12),
-          const Text('屏幕墙还没有设备',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: accentColor.withOpacity(0.12),
+            ),
+            child: Icon(Icons.grid_view_rounded, size: 36, color: accentColor),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            '屏幕墙还没有设备',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: primaryText,
+            ),
+          ),
           const SizedBox(height: 6),
-          const Text('添加设备后，可在这里统一连接和管理',
-              style: TextStyle(color: Color(0xFF718096))),
+          Text(
+            '点击下方按钮添加被控设备，即可在同一画面实时监控多台电脑',
+            style: TextStyle(fontSize: 12.5, color: secondaryText),
+          ),
           const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: _showAddDialog,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('添加设备'),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('添加设备到屏幕墙'),
+            style: FilledButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WallScreenTile extends StatefulWidget {
+  final Peer peer;
+  final VoidCallback onRemove;
+
+  const _WallScreenTile({
+    Key? key,
+    required this.peer,
+    required this.onRemove,
+  }) : super(key: key);
+
+  @override
+  State<_WallScreenTile> createState() => _WallScreenTileState();
+}
+
+class _WallScreenTileState extends State<_WallScreenTile> {
+  FFI? _ffi;
+  String _status = 'idle'; // idle, connecting, connected, failed
+
+  Future<void> connect() async {
+    if (_status == 'connecting' || _status == 'connected') return;
+    await _disposeSession();
+    initSharedStates(widget.peer.id);
+    final ffi = FFI(null);
+    _ffi = ffi;
+    setState(() => _status = 'connecting');
+
+    ffi.imageModel.addCallbackOnFirstImage((_) {
+      if (mounted) {
+        setState(() => _status = 'connected');
+      }
+    });
+
+    try {
+      ffi.start(
+        widget.peer.id,
+        password: widget.peer.password.isEmpty ? null : widget.peer.password,
+      );
+      ffi.ffiModel.updateEventListener(ffi.sessionId, widget.peer.id);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _status = 'failed');
+      }
+    }
+  }
+
+  Future<void> disconnect() async {
+    await _disposeSession();
+    if (mounted) {
+      setState(() => _status = 'idle');
+    }
+  }
+
+  Future<void> _disposeSession() async {
+    final ffi = _ffi;
+    _ffi = null;
+    if (ffi == null) return;
+    try {
+      await ffi.textureModel.onRemotePageDispose(true);
+      ffi.imageModel.disposeImage();
+      ffi.cursorModel.disposeImages();
+      await ffi.close(closeSession: true);
+    } catch (_) {}
+  }
+
+  Future<void> _openFullControlWindow() async {
+    try {
+      await rustDeskWinManager.newRemoteDesktop(
+        widget.peer.id,
+        password: widget.peer.password.isEmpty ? null : widget.peer.password,
+      );
+    } catch (_) {
+      showToast('打开远程控制窗口失败');
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeSession();
+    super.dispose();
+  }
+
+  Widget _buildLiveVideo(FFI ffi, Color accentColor) {
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: ffi.imageModel),
+        ChangeNotifierProvider.value(value: ffi.ffiModel),
+      ],
+      child: Consumer2<ImageModel, FfiModel>(
+        builder: (context, imageModel, ffiModel, _) {
+          final useTexture =
+              imageModel.useTextureRender || ffiModel.pi.forceTextureRender;
+          if (useTexture) {
+            final curDisplay = ffiModel.pi.currentDisplay;
+            final displayIdx = curDisplay < 0 ? 0 : curDisplay;
+            final textureId = ffi.textureModel.getTextureId(displayIdx);
+            final displays = ffiModel.pi.getCurDisplays();
+            final double w = (displays.isNotEmpty && displays[0].width > 0)
+                ? displays[0].width.toDouble()
+                : 1920.0;
+            final double h = (displays.isNotEmpty && displays[0].height > 0)
+                ? displays[0].height.toDouble()
+                : 1080.0;
+            return Obx(() {
+              final tid = textureId.value;
+              if (tid < 0 || ffiModel.waitForFirstImage.value) {
+                return _buildConnectingPlaceholder(accentColor);
+              }
+              return Container(
+                color: Colors.black,
+                alignment: Alignment.center,
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: SizedBox(
+                    width: w,
+                    height: h,
+                    child: Texture(
+                      textureId: tid,
+                      filterQuality: FilterQuality.low,
+                    ),
+                  ),
+                ),
+              );
+            });
+          } else {
+            final img = imageModel.image;
+            if (img == null) {
+              return _buildConnectingPlaceholder(accentColor);
+            }
+            return Container(
+              color: Colors.black,
+              alignment: Alignment.center,
+              child: RawImage(
+                image: img,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.low,
+              ),
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _buildConnectingPlaceholder(Color accentColor) {
+    return Container(
+      color: const Color(0xFF1F1B18),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: accentColor,
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              '正在拉取实时远程画面...',
+              style: TextStyle(fontSize: 12, color: Color(0xFFD6CBC2)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIdlePlaceholder(Color accentColor) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF332B25), Color(0xFF231D19)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _status == 'failed'
+                  ? Icons.error_outline_rounded
+                  : Icons.play_circle_outline_rounded,
+              size: 38,
+              color: _status == 'failed'
+                  ? const Color(0xFFEF4444)
+                  : accentColor.withOpacity(0.9),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _status == 'failed' ? '连接失败，点击重试' : '点击开始实时预览画面',
+              style: const TextStyle(fontSize: 12, color: Color(0xFFE7DDD4)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardColor = isDark ? const Color(0xFF28231F) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF3E362F) : const Color(0xFFEDE2D4);
+    final accentColor =
+        isDark ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
+    final primaryText =
+        isDark ? const Color(0xFFF7F2EC) : const Color(0xFF2C221B);
+    final secondaryText =
+        isDark ? const Color(0xFFA8998E) : const Color(0xFF8C7B6E);
+
+    final peer = widget.peer;
+    final name = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
+    final isLive = _status == 'connected';
+    final isConnecting = _status == 'connecting';
+    final statusColor = _status == 'failed'
+        ? const Color(0xFFEF4444)
+        : isLive
+            ? const Color(0xFF10B981)
+            : isConnecting
+                ? const Color(0xFFF59E0B)
+                : (peer.online
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFF9CA3AF));
+    final statusText = isLive
+        ? '实时画面'
+        : isConnecting
+            ? '连接中'
+            : _status == 'failed'
+                ? '连接失败'
+                : (peer.online ? '在线·待连接' : '离线');
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isLive ? accentColor.withOpacity(0.55) : borderColor,
+          width: isLive ? 1.5 : 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: isDark
+                ? Colors.black.withOpacity(0.24)
+                : const Color(0x106B3A0E),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () {
+                if (_status == 'idle' || _status == 'failed') {
+                  connect();
+                }
+              },
+              onDoubleTap: _openFullControlWindow,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_ffi != null &&
+                      (_status == 'connecting' || _status == 'connected'))
+                    _buildLiveVideo(_ffi!, accentColor)
+                  else
+                    _buildIdlePlaceholder(accentColor),
+
+                  // Top-left status badge
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3.5),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.58),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: statusColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            statusText,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // Top-right action buttons with clear tooltips
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _overlayIconBtn(
+                          tooltip: isLive || isConnecting
+                              ? '断开此设备实时画面'
+                              : '连接此设备实时画面',
+                          icon: isLive || isConnecting
+                              ? Icons.stop_rounded
+                              : Icons.play_arrow_rounded,
+                          onTap: isLive || isConnecting ? disconnect : connect,
+                        ),
+                        const SizedBox(width: 4),
+                        _overlayIconBtn(
+                          tooltip: '独立窗口打开并控制此设备',
+                          icon: Icons.open_in_new_rounded,
+                          onTap: _openFullControlWindow,
+                        ),
+                        const SizedBox(width: 4),
+                        _overlayIconBtn(
+                          tooltip: '将此设备移出屏幕墙',
+                          icon: Icons.close_rounded,
+                          onTap: widget.onRemove,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Footer Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            color: cardColor,
+            child: Row(
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3A312B),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  padding: const EdgeInsets.all(4),
+                  child: getPlatformImage(peer.platform, size: 18),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: primaryText,
+                        ),
+                      ),
+                      Text(
+                        formatID(peer.id),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: secondaryText),
+                      ),
+                    ],
+                  ),
+                ),
+                Tooltip(
+                  message: '打开独立远程控制窗口',
+                  child: TextButton(
+                    onPressed: _openFullControlWindow,
+                    style: TextButton.styleFrom(
+                      foregroundColor: accentColor,
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text('控制', style: TextStyle(fontSize: 12)),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildDeviceCard(Peer peer, ColorScheme scheme) {
-    final status = _connectionStates[peer.id];
-    final name = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
-    final statusColor = status == 'failed'
-        ? const Color(0xFFD94A5B)
-        : status == 'connected'
-            ? const Color(0xFF20A779)
-            : peer.online
-                ? const Color(0xFF20A779)
-                : const Color(0xFF9AA8B8);
-    final statusText = status == 'connecting'
-        ? '连接中'
-        : status == 'connected'
-            ? '已连接'
-            : status == 'failed'
-                ? '连接失败'
-                : peer.online
-                    ? '在线'
-                    : '离线';
-    return Card(
-      elevation: 0,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: InkWell(
-        onTap: () => _connect(peer),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Container(
-                color: const Color(0xFFE7EEF7),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Center(
-                      child: Icon(Icons.desktop_windows_outlined,
-                          size: 42, color: const Color(0xFF8FA4BC)),
-                    ),
-                    Positioned(
-                      top: 10,
-                      left: 10,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(.9),
-                            borderRadius: BorderRadius.circular(6)),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 4),
-                          child: Text('远程画面',
-                              style: TextStyle(
-                                  fontSize: 10, color: scheme.primary)),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      top: 5,
-                      right: 5,
-                      child: IconButton(
-                        tooltip: '移出屏幕墙',
-                        onPressed: () => setState(() {
-                          _wallPeers.removeWhere((item) => item.id == peer.id);
-                          _connectionStates.remove(peer.id);
-                        }),
-                        icon: const Icon(Icons.close, size: 17),
-                        style: IconButton.styleFrom(
-                            backgroundColor: Colors.white.withOpacity(.88)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
-              child: Row(
-                children: [
-                  getPlatformImage(peer.platform, size: 24),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(name,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                        Text(peer.platform.isEmpty ? 'RustDesk' : peer.platform,
-                            style: const TextStyle(
-                                fontSize: 11, color: Color(0xFF7A899B))),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                        color: statusColor, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(statusText,
-                      style: TextStyle(fontSize: 11, color: statusColor)),
-                ],
-              ),
-            ),
-            if (status == 'failed')
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () => _connect(peer),
-                  icon: const Icon(Icons.refresh, size: 15),
-                  label: const Text('重试'),
-                ),
-              ),
-          ],
+  Widget _overlayIconBtn({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.black.withOpacity(0.55),
+        borderRadius: BorderRadius.circular(7),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          onTap: onTap,
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: Icon(icon, size: 15, color: Colors.white),
+          ),
         ),
       ),
     );
@@ -469,17 +889,18 @@ class _PeerPickerDialogState extends State<_PeerPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('添加到屏幕墙'),
+      title: const Text('选择要加入屏幕墙的设备'),
       content: SizedBox(
         width: 420,
         height: 360,
         child: widget.peers.isEmpty
-            ? const Center(child: Text('暂无最近设备'))
+            ? const Center(child: Text('暂无可用设备（请先在主页连接过设备或开启局域网发现）'))
             : ListView.builder(
                 itemCount: widget.peers.length,
                 itemBuilder: (context, index) {
                   final peer = widget.peers[index];
-                  final name = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
+                  final name =
+                      peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
                   return CheckboxListTile(
                     value: _selected.contains(peer.id),
                     onChanged: (value) => setState(() {
@@ -489,17 +910,34 @@ class _PeerPickerDialogState extends State<_PeerPickerDialog> {
                         _selected.remove(peer.id);
                       }
                     }),
-                    secondary: getPlatformImage(peer.platform, size: 30),
+                    secondary: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF3A312B),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      padding: const EdgeInsets.all(5),
+                      child: getPlatformImage(peer.platform, size: 22),
+                    ),
                     title: Text(name, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(peer.id),
+                    subtitle: Text(formatID(peer.id)),
                     dense: true,
                   );
                 },
               ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        FilledButton(onPressed: () => Navigator.pop(context, _selected), child: const Text('确定')),
+        TextButton(
+            onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _selected),
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFE6832E),
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('确定添加'),
+        ),
       ],
     );
   }

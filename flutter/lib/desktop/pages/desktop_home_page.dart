@@ -79,6 +79,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget buildLeftPane(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
     final isOutgoingOnly = bind.isOutgoingOnly();
+    if (!isIncomingOnly && !isOutgoingOnly) {
+      return buildRedesignedFullLeftPane(context);
+    }
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
       if (bind.isCustomClient())
@@ -176,6 +179,419 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               )
           ],
         ),
+      ),
+    );
+  }
+
+  Widget buildRedesignedFullLeftPane(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColors = isDark
+        ? const [Color(0xFF1A1715), Color(0xFF231E1A)]
+        : const [Color(0xFFFFFCF7), Color(0xFFF6EFE6)];
+    final cardColor = isDark ? const Color(0xFF2A2521) : Colors.white;
+    final cardBorderColor =
+        isDark ? const Color(0xFF3E362F) : const Color(0xFFEDE2D4);
+    final dividerColor =
+        isDark ? const Color(0xFF3A322B) : const Color(0xFFF2EAE0);
+    final accentColor =
+        isDark ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
+    final accentSoftBg =
+        isDark ? const Color(0xFF3A2D22) : const Color(0xFFFFF3E4);
+    final primaryTextColor =
+        isDark ? const Color(0xFFF7F2EC) : const Color(0xFF2C221B);
+    final secondaryTextColor =
+        isDark ? const Color(0xFFA8998E) : const Color(0xFF8C7B6E);
+    final badgeRingColors = isDark
+        ? const [Color(0xFF3A2D22), Color(0xFF2C231C)]
+        : const [Color(0xFFFFF5E6), Color(0xFFFFE8C8)];
+
+    Widget buildSmallAction({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback onTap,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        child: Material(
+          color: accentSoftBg,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child: Icon(icon, size: 15, color: accentColor),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ChangeNotifierProvider.value(
+      value: gFFI.serverModel,
+      child: Consumer<ServerModel>(
+        builder: (context, model, child) {
+          final showOneTime = model.approveMode != 'click' &&
+              model.verificationMethod != kUsePermanentPassword;
+          return Container(
+            width: 244.0,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: bgColors,
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+            ),
+            child: SingleChildScrollView(
+              controller: _leftPaneScrollController,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  buildPresetPasswordWarning(),
+                  // Brand Logo & Title
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: badgeRingColors,
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      border: Border.all(
+                        color: accentColor.withOpacity(0.30),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: accentColor.withOpacity(isDark ? 0.14 : 0.16),
+                          blurRadius: 14,
+                          offset: const Offset(0, 5),
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: Image.asset(
+                        'assets/logo.png',
+                        width: 46,
+                        height: 46,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    kCustomWindowTitle,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: primaryTextColor,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 2.5),
+                    decoration: BoxDecoration(
+                      color: accentSoftBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '主控完整版 · 极速直连',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: accentColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Unified ID & Password Card
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(13),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: cardBorderColor, width: 1),
+                      boxShadow: [
+                        BoxShadow(
+                          color: isDark
+                              ? Colors.black.withOpacity(0.24)
+                              : const Color(0x126B3A0E),
+                          blurRadius: 14,
+                          offset: const Offset(0, 5),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // ID Header + Settings button
+                        Row(
+                          children: [
+                            Icon(Icons.desktop_windows_rounded,
+                                size: 13, color: accentColor),
+                            const SizedBox(width: 5),
+                            Text(
+                              '本机 ID',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: secondaryTextColor,
+                              ),
+                            ),
+                            const Spacer(),
+                            if (!bind.isDisableSettings())
+                              Tooltip(
+                                message: translate('Settings'),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: DesktopTabPage.onAddSetting,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Icons.more_horiz_rounded,
+                                      size: 16,
+                                      color: secondaryTextColor,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ValueListenableBuilder<TextEditingValue>(
+                                valueListenable: model.serverId,
+                                builder: (context, value, _) {
+                                  return Tooltip(
+                                    message: '点击复制 ID',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(6),
+                                      onTap: () {
+                                        if (value.text.isNotEmpty) {
+                                          Clipboard.setData(
+                                              ClipboardData(text: value.text));
+                                          showToast(translate("Copied"));
+                                        }
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 2),
+                                        child: Text(
+                                          value.text,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 0.8,
+                                            color: primaryTextColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            buildSmallAction(
+                              tooltip: '复制 ID',
+                              icon: Icons.copy_rounded,
+                              onTap: () {
+                                if (model.serverId.text.isNotEmpty) {
+                                  Clipboard.setData(ClipboardData(
+                                      text: model.serverId.text));
+                                  showToast(translate("Copied"));
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          child: Divider(
+                              height: 1, thickness: 1, color: dividerColor),
+                        ),
+
+                        // Password Header
+                        Row(
+                          children: [
+                            Icon(Icons.lock_outline_rounded,
+                                size: 13, color: accentColor),
+                            const SizedBox(width: 5),
+                            Text(
+                              translate("One-time Password"),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: secondaryTextColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ValueListenableBuilder<TextEditingValue>(
+                                valueListenable: model.serverPasswd,
+                                builder: (context, value, _) {
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: showOneTime
+                                        ? () {
+                                            if (value.text.isNotEmpty) {
+                                              Clipboard.setData(ClipboardData(
+                                                  text: value.text));
+                                              showToast(translate("Copied"));
+                                            }
+                                          }
+                                        : null,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 2),
+                                      child: Text(
+                                        value.text,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 1.0,
+                                          color: primaryTextColor,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            if (showOneTime) ...[
+                              const SizedBox(width: 4),
+                              Tooltip(
+                                message: translate('Refresh Password'),
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: accentSoftBg,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Center(
+                                    child: AnimatedRotationWidget(
+                                      onPressed: () =>
+                                          bind.mainUpdateTemporaryPassword(),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: Icon(
+                                          Icons.refresh_rounded,
+                                          color: accentColor,
+                                          size: 16,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (!bind.isDisableSettings()) ...[
+                              const SizedBox(width: 5),
+                              buildSmallAction(
+                                tooltip: translate('Change Password'),
+                                icon: Icons.edit_rounded,
+                                onTap: () => DesktopSettingPage.switch2page(
+                                    SettingsTabKey.safety),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 11),
+
+                  // Compact Copy Both Button
+                  SizedBox(
+                    width: double.infinity,
+                    height: 34,
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Ink(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: isDark
+                                ? const [Color(0xFFE89042), Color(0xFFD57626)]
+                                : const [Color(0xFFF39C4A), Color(0xFFE27C27)],
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                              color: accentColor.withOpacity(0.24),
+                              blurRadius: 8,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            final idText = model.serverId.text;
+                            final pwdText = model.serverPasswd.text;
+                            final copyText = showOneTime
+                                ? 'ID: $idText\n密码: $pwdText'
+                                : 'ID: $idText';
+                            Clipboard.setData(ClipboardData(text: copyText));
+                            showToast('已复制 ID 和密码');
+                          },
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: const [
+                              Icon(Icons.content_copy_rounded,
+                                  size: 13.5, color: Colors.white),
+                              SizedBox(width: 6),
+                              Text(
+                                '复制本机信息',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Help / Install Card (harmonized warm style)
+                  FutureBuilder<Widget>(
+                    future: Future.value(
+                        Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
+                    builder: (_, data) =>
+                        data.hasData ? data.data! : const Offstage(),
+                  ),
+                  buildPluginEntry(),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -599,22 +1015,27 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
     }
 
+    final isDarkCard = Theme.of(context).brightness == Brightness.dark;
+    final cardAccent =
+        isDarkCard ? const Color(0xFFF5A254) : const Color(0xFFE6832E);
     return Stack(
       children: [
         Container(
           margin: EdgeInsets.fromLTRB(
-              0, marginTop, 0, bind.isIncomingOnly() ? marginTop : 0),
+              0, 12, 0, bind.isIncomingOnly() ? marginTop : 0),
           child: Container(
+              width: double.infinity,
               decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Color.fromARGB(255, 226, 66, 188),
-                  Color.fromARGB(255, 244, 114, 124),
-                ],
-              )),
-              padding: EdgeInsets.all(20),
+                color: isDarkCard
+                    ? const Color(0xFF332820)
+                    : const Color(0xFFFFF4E6),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cardAccent.withOpacity(isDarkCard ? 0.35 : 0.30),
+                  width: 1,
+                ),
+              ),
+              padding: const EdgeInsets.all(14),
               child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -624,10 +1045,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                   child: Text(
                                 translate(title),
                                 style: TextStyle(
-                                    color: Colors.white,
+                                    color: cardAccent,
                                     fontWeight: FontWeight.bold,
-                                    fontSize: 15),
-                              ).marginOnly(bottom: 6)),
+                                    fontSize: 13.5),
+                              ).marginOnly(bottom: 4)),
                             ]
                           : <Widget>[]) +
                       <Widget>[
@@ -635,29 +1056,39 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           Text(
                             translate(content),
                             style: TextStyle(
-                                height: 1.5,
-                                color: Colors.white,
+                                height: 1.45,
+                                color: isDarkCard
+                                    ? const Color(0xFFE5D8CC)
+                                    : const Color(0xFF6B4C35),
                                 fontWeight: FontWeight.normal,
-                                fontSize: 13),
-                          ).marginOnly(bottom: 20)
+                                fontSize: 12),
+                          ).marginOnly(bottom: 12)
                       ] +
                       (btnText.isNotEmpty
                           ? <Widget>[
-                              Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    FixedWidthButton(
-                                      width: 150,
-                                      padding: 8,
-                                      isOutline: true,
-                                      text: translate(btnText),
-                                      textColor: Colors.white,
-                                      borderColor: Colors.white,
-                                      textSize: 20,
-                                      radius: 10,
-                                      onTap: onPressed,
-                                    )
-                                  ])
+                              SizedBox(
+                                width: double.infinity,
+                                height: 32,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: cardAccent,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                  onPressed: onPressed,
+                                  child: Text(
+                                    translate(btnText),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              )
                             ]
                           : <Widget>[]) +
                       (help != null
@@ -671,21 +1102,21 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                         style: TextStyle(
                                             decoration:
                                                 TextDecoration.underline,
-                                            color: Colors.white,
-                                            fontSize: 12),
+                                            color: cardAccent,
+                                            fontSize: 11.5),
                                       )).marginOnly(top: 6)),
                             ]
                           : <Widget>[]))),
         ),
         if (closeButton != null && closeButton == true)
           Positioned(
-            top: 18,
+            top: 12,
             right: 0,
             child: IconButton(
               icon: Icon(
                 Icons.close,
-                color: Colors.white,
-                size: 20,
+                color: cardAccent,
+                size: 16,
               ),
               onPressed: closeCard,
             ),
