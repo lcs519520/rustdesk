@@ -359,6 +359,7 @@ void _runApp(
   Widget home,
   ThemeMode themeMode,
 ) {
+  MyTheme.rxThemeMode.value = themeMode;
   final botToastBuilder = BotToastInit();
   runApp(RefreshWrapper(
     builder: (context) => GetMaterialApp(
@@ -380,9 +381,14 @@ void _runApp(
         BotToastNavigatorObserver(),
       ],
       builder: (context, child) {
-        child = _keepScaleBuilder(context, child);
-        child = botToastBuilder(context, child);
-        return child;
+        return Obx(() => Theme(
+              data: MyTheme.resolveThemeData(MyTheme.rxThemeMode.value),
+              child: Builder(builder: (context) {
+                var w = _keepScaleBuilder(context, child);
+                w = botToastBuilder(context, w);
+                return w;
+              }),
+            ));
       },
     ),
   ));
@@ -431,6 +437,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    MyTheme.initThemeMode();
     WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {
       final userPreference = MyTheme.getThemeModePreference();
       if (userPreference != ThemeMode.system) return;
@@ -444,7 +451,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
       } else {
         to = ThemeMode.light;
       }
-      Get.changeThemeMode(to);
+      MyTheme.rxThemeMode.value = to;
       // Synchronize the window theme of the system.
       updateSystemWindowTheme();
       if (desktopType == DesktopType.main) {
@@ -521,26 +528,35 @@ class _AppState extends State<App> with WidgetsBindingObserver {
             BotToastNavigatorObserver(),
           ],
           builder: isAndroid
-              ? (context, child) => AccessibilityListener(
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        textScaler: TextScaler.linear(1.0),
+              ? (context, child) => Obx(() => Theme(
+                    data: MyTheme.resolveThemeData(MyTheme.rxThemeMode.value),
+                    child: AccessibilityListener(
+                      child: MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(1.0),
+                        ),
+                        child: child ?? Container(),
                       ),
-                      child: child ?? Container(),
                     ),
-                  )
+                  ))
               : (context, child) {
-                  child = _keepScaleBuilder(context, child);
-                  child = botToastBuilder(context, child);
-                  if ((isDesktop && desktopType == DesktopType.main) ||
-                      isWebDesktop) {
-                    child = keyListenerBuilder(context, child);
-                  }
-                  if (isLinux) {
-                    return buildVirtualWindowFrame(context, child);
-                  } else {
-                    return workaroundWindowBorder(context, child);
-                  }
+                  return Obx(() => Theme(
+                        data:
+                            MyTheme.resolveThemeData(MyTheme.rxThemeMode.value),
+                        child: Builder(builder: (context) {
+                          var w = _keepScaleBuilder(context, child);
+                          w = botToastBuilder(context, w);
+                          if ((isDesktop && desktopType == DesktopType.main) ||
+                              isWebDesktop) {
+                            w = keyListenerBuilder(context, w);
+                          }
+                          if (isLinux) {
+                            return buildVirtualWindowFrame(context, w);
+                          } else {
+                            return workaroundWindowBorder(context, w);
+                          }
+                        }),
+                      ));
                 },
         ),
       );

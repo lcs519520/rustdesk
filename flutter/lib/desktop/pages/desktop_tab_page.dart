@@ -4,6 +4,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/screen_wall_page.dart';
+import 'package:flutter_hbb/desktop/widgets/liquid_glass.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -107,22 +108,50 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
 
   @override
   Widget build(BuildContext context) {
-    final tabWidget = Container(
-        child: Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.background,
-            body: DesktopTab(
-              controller: tabController,
-              showTitle: true,
-              tail: Offstage(
-                offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
-                child: ActionIcon(
-                  message: 'Settings',
-                  icon: IconFont.menu,
-                  onTap: DesktopTabPage.onAddSetting,
-                  isClose: false,
+    final glass = LiquidGlassColors.of(context);
+    final tabWidget = Obx(() {
+      final isSquare = stateGlobal.isMaximized.isTrue ||
+          stateGlobal.fullscreen.isTrue ||
+          kUseCompatibleUiMode;
+      final radius = isSquare ? BorderRadius.zero : BorderRadius.circular(12);
+      return ClipRRect(
+        borderRadius: radius,
+        child: Stack(
+          children: [
+            Scaffold(
+              backgroundColor: Theme.of(context).colorScheme.background,
+              body: DesktopTab(
+                controller: tabController,
+                showTitle: true,
+                tail: Offstage(
+                  offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
+                  child: ActionIcon(
+                    message: 'Settings',
+                    icon: IconFont.menu,
+                    onTap: DesktopTabPage.onAddSetting,
+                    isClose: false,
+                  ),
                 ),
               ),
-            )));
+            ),
+            if (!isSquare)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: radius,
+                      border: Border.all(
+                        color: glass.cardBorder,
+                        width: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    });
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
         : Obx(

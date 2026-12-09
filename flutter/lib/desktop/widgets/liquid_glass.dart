@@ -120,7 +120,7 @@ class LiquidGlassCard extends StatelessWidget {
     required this.child,
     this.padding,
     this.radius = 16,
-    this.blur = 16,
+    this.blur = 10,
     this.borderColor,
   }) : super(key: key);
 

@@ -106,6 +106,55 @@ Win32Window::~Win32Window() {
   Destroy();
 }
 
+static bool TryEnableWin11RoundedCorners(HWND hwnd) {
+  HMODULE dwmapi = LoadLibraryW(L"dwmapi.dll");
+  if (!dwmapi) {
+    return false;
+  }
+  using DwmSetWindowAttributeFn =
+      HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  auto fn = reinterpret_cast<DwmSetWindowAttributeFn>(
+      GetProcAddress(dwmapi, "DwmSetWindowAttribute"));
+  bool ok = false;
+  if (fn) {
+    const DWORD kDwmwaWindowCornerPreference = 33;
+    const DWORD kDwmwcpRound = 2;
+    ok = SUCCEEDED(fn(hwnd, kDwmwaWindowCornerPreference, &kDwmwcpRound,
+                      sizeof(kDwmwcpRound)));
+  }
+  FreeLibrary(dwmapi);
+  return ok;
+}
+
+static void UpdateWin10RoundedRegion(HWND hwnd) {
+  if (!hwnd || !IsWindow(hwnd)) {
+    return;
+  }
+  if (IsZoomed(hwnd)) {
+    SetWindowRgn(hwnd, nullptr, TRUE);
+    return;
+  }
+  RECT rect = {};
+  if (!GetWindowRect(hwnd, &rect)) {
+    return;
+  }
+  const int width = rect.right - rect.left;
+  const int height = rect.bottom - rect.top;
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  int corner_diameter = static_cast<int>(24.0 * (dpi / 96.0) + 0.5);
+  HRGN rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, corner_diameter,
+                                corner_diameter);
+  if (rgn) {
+    if (SetWindowRgn(hwnd, rgn, TRUE) == 0) {
+      DeleteObject(rgn);
+    }
+  }
+}
+
 bool Win32Window::CreateAndShow(const std::wstring& title,
                                 const Point& origin,
                                 const Size& size, bool showOnTaskBar) {
@@ -128,6 +177,11 @@ bool Win32Window::CreateAndShow(const std::wstring& title,
 
   if (!window) {
     return false;
+  }
+
+  native_rounded_corners_ = TryEnableWin11RoundedCorners(window);
+  if (!native_rounded_corners_) {
+    UpdateWin10RoundedRegion(window);
   }
 
   if (!showOnTaskBar) {
@@ -216,6 +270,9 @@ Win32Window::MessageHandler(HWND hwnd,
         // Size and position the child window.
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
+      }
+      if (!native_rounded_corners_) {
+        UpdateWin10RoundedRegion(hwnd);
       }
       return 0;
     }

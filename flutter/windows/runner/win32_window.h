@@ -88,6 +88,7 @@ class Win32Window {
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
   bool quit_on_close_ = false;
+  bool native_rounded_corners_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

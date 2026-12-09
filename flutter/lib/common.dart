@@ -578,12 +578,28 @@ class MyTheme {
     ],
   );
 
+  static final Rx<ThemeMode> rxThemeMode = ThemeMode.light.obs;
+
+  static void initThemeMode() {
+    rxThemeMode.value = currentThemeMode();
+  }
+
+  static ThemeData resolveThemeData(ThemeMode mode) {
+    if (mode == ThemeMode.system) {
+      final isDark =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+              Brightness.dark;
+      return isDark ? darkTheme : lightTheme;
+    }
+    return mode == ThemeMode.dark ? darkTheme : lightTheme;
+  }
+
   static ThemeMode getThemeModePreference() {
     return themeModeFromString(bind.mainGetLocalOption(key: kCommConfKeyTheme));
   }
 
   static Future<void> changeDarkMode(ThemeMode mode) async {
-    Get.changeThemeMode(mode);
+    rxThemeMode.value = mode == ThemeMode.system ? currentThemeMode() : mode;
     if (desktopType == DesktopType.main || isAndroid || isIOS || isWeb) {
       if (mode == ThemeMode.system) {
         await bind.mainSetLocalOption(
@@ -1570,7 +1586,9 @@ String translate(String name) {
 // sciter: Does not have the function, but it should be kept the same.
 bool option2bool(String option, String value) {
   bool res;
-  if (option.startsWith("enable-")) {
+  if (option == 'allow-hide-cm') {
+    res = value != "N";
+  } else if (option.startsWith("enable-")) {
     res = value != "N";
   } else if (option.startsWith("allow-") ||
       option == kOptionStopService ||
@@ -1586,7 +1604,9 @@ bool option2bool(String option, String value) {
 
 String bool2option(String option, bool b) {
   String res;
-  if (option.startsWith('enable-') &&
+  if (option == 'allow-hide-cm') {
+    res = b ? 'Y' : 'N';
+  } else if (option.startsWith('enable-') &&
       option != kOptionEnableUdpPunch &&
       option != kOptionEnableIpv6Punch) {
     res = b ? defaultOptionYes : 'N';
@@ -3983,7 +4003,7 @@ extension WorkaroundFreezeLinuxMint on Widget {
 
 // Don't use `extension` here, the border looks weird if using `extension` in my test.
 Widget workaroundWindowBorder(BuildContext context, Widget child) {
-  if (!isWin10) {
+  if (!isWin10 || kWindowType == WindowType.Main) {
     return child;
   }
 

@@ -778,43 +778,44 @@ class WindowActionPanelState extends State<WindowActionPanel> {
             return Tooltip(
               message: isDark ? '切换到纯白液态玻璃' : '切换到黑夜液态玻璃',
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Material(
-                  color: Colors.transparent,
-                  shape: const CircleBorder(),
-                  child: Ink(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: isDark
-                            ? const [Color(0x403B82F6), Color(0x241D4ED8)]
-                            : const [Color(0xF2EFF7FF), Color(0xE0DCECFD)],
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      MyTheme.changeDarkMode(
+                          isDark ? ThemeMode.light : ThemeMode.dark);
+                    },
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: isDark
+                              ? const [Color(0x403B82F6), Color(0x241D4ED8)]
+                              : const [Color(0xF2EFF7FF), Color(0xE0DCECFD)],
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                        ),
+                        border: Border.all(
+                          color: isDark
+                              ? const Color(0x6660A5FA)
+                              : const Color(0xC0A9C9EE),
+                          width: 1,
+                        ),
                       ),
-                      border: Border.all(
-                        color: isDark
-                            ? const Color(0x6660A5FA)
-                            : const Color(0xC0A9C9EE),
-                        width: 1,
-                      ),
-                    ),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () {
-                        MyTheme.changeDarkMode(
-                            isDark ? ThemeMode.light : ThemeMode.dark);
-                      },
-                      child: Icon(
-                        isDark
-                            ? Icons.light_mode_rounded
-                            : Icons.dark_mode_outlined,
-                        size: 14,
-                        color: isDark
-                            ? const Color(0xFF93C5FD)
-                            : const Color(0xFF2575D6),
+                      child: Center(
+                        child: Icon(
+                          isDark
+                              ? Icons.light_mode_rounded
+                              : Icons.dark_mode_outlined,
+                          size: 13,
+                          color: isDark
+                              ? const Color(0xFF93C5FD)
+                              : const Color(0xFF2575D6),
+                        ),
                       ),
                     ),
                   ),

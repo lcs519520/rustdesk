@@ -242,7 +242,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                             horizontal: 10, vertical: 2.5),
                         onTap: null,
                         child: Text(
-                          '主控完整版 · 液态玻璃',
+                          '晚风吻尽，云卷云舒',
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w600,
