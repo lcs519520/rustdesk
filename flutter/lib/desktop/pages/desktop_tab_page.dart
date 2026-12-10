@@ -123,6 +123,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
               body: DesktopTab(
                 controller: tabController,
                 showTitle: true,
+                showMaximize: false,
                 tail: Offstage(
                   offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
                   child: ActionIcon(
@@ -152,14 +153,6 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
         ),
       );
     });
-    return isMacOS || kUseCompatibleUiMode
-        ? tabWidget
-        : Obx(
-            () => DragToResizeArea(
-              resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-              enableResizeEdges: windowManagerEnableResizeEdges,
-              child: tabWidget,
-            ),
-          );
+    return tabWidget;
   }
 }

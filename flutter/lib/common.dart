@@ -580,6 +580,7 @@ class MyTheme {
   );
 
   static final Rx<ThemeMode> rxThemeMode = ThemeMode.light.obs;
+  static Future<void> Function(VoidCallback applyTheme)? onThemeTransition;
 
   static void initThemeMode() {
     rxThemeMode.value = currentThemeMode();
@@ -600,7 +601,14 @@ class MyTheme {
   }
 
   static Future<void> changeDarkMode(ThemeMode mode) async {
-    rxThemeMode.value = mode == ThemeMode.system ? currentThemeMode() : mode;
+    final target = mode == ThemeMode.system ? currentThemeMode() : mode;
+    if (rxThemeMode.value != target && onThemeTransition != null) {
+      await onThemeTransition!(() {
+        rxThemeMode.value = target;
+      });
+    } else {
+      rxThemeMode.value = target;
+    }
     if (desktopType == DesktopType.main || isAndroid || isIOS || isWeb) {
       if (mode == ThemeMode.system) {
         await bind.mainSetLocalOption(

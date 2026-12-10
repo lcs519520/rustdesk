@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 class LiquidGlassColors {
   final bool isDark;
@@ -256,5 +257,124 @@ class LiquidGlassButton extends StatelessWidget {
       btn = Tooltip(message: tooltip!, child: btn);
     }
     return btn;
+  }
+}
+
+class LiquidGlassThemeFadeHost extends StatefulWidget {
+  final Widget child;
+  final void Function(Future<void> Function(VoidCallback applyTheme) handler)
+      onRegister;
+
+  const LiquidGlassThemeFadeHost({
+    Key? key,
+    required this.child,
+    required this.onRegister,
+  }) : super(key: key);
+
+  @override
+  State<LiquidGlassThemeFadeHost> createState() =>
+      _LiquidGlassThemeFadeHostState();
+}
+
+class _LiquidGlassThemeFadeHostState extends State<LiquidGlassThemeFadeHost>
+    with SingleTickerProviderStateMixin {
+  final GlobalKey _repaintKey = GlobalKey();
+  late final AnimationController _fadeCtrl;
+  late final Animation<double> _fadeAnim;
+  dynamic _prevSnapshot;
+  double _snapshotDpr = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _fadeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+    _fadeAnim = CurvedAnimation(
+      parent: _fadeCtrl,
+      curve: Curves.easeInOutCubic,
+    );
+    _fadeCtrl.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        final old = _prevSnapshot;
+        if (mounted) {
+          setState(() => _prevSnapshot = null);
+        }
+        old?.dispose();
+      }
+    });
+    widget.onRegister(_runTransition);
+  }
+
+  @override
+  void dispose() {
+    _prevSnapshot?.dispose();
+    _fadeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runTransition(VoidCallback applyTheme) async {
+    dynamic snap;
+    double dpr = 1.0;
+    try {
+      final ctx = _repaintKey.currentContext;
+      final ro = ctx?.findRenderObject();
+      if (ro is RenderRepaintBoundary && ctx != null) {
+        dpr = View.of(ctx).devicePixelRatio;
+        snap = await ro.toImage(pixelRatio: dpr);
+      }
+    } catch (_) {
+      snap = null;
+    }
+
+    if (!mounted) {
+      snap?.dispose();
+      applyTheme();
+      return;
+    }
+
+    final old = _prevSnapshot;
+    setState(() {
+      _prevSnapshot = snap;
+      _snapshotDpr = dpr;
+    });
+    applyTheme();
+    old?.dispose();
+
+    if (snap != null) {
+      _fadeCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          key: _repaintKey,
+          child: widget.child,
+        ),
+        if (_prevSnapshot != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _fadeAnim,
+                builder: (context, _) {
+                  return Opacity(
+                    opacity: (1.0 - _fadeAnim.value).clamp(0.0, 1.0),
+                    child: RawImage(
+                      image: _prevSnapshot,
+                      scale: _snapshotDpr,
+                      fit: BoxFit.fill,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }

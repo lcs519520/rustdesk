@@ -15,6 +15,7 @@ import 'package:flutter_hbb/desktop/screen/desktop_view_camera_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_remote_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_terminal_screen.dart';
+import 'package:flutter_hbb/desktop/widgets/liquid_glass.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
@@ -160,8 +161,17 @@ void runMainApp(bool startService) async {
     if (isWin10) {
       await windowManager.setAsFrameless();
     }
+    final fixedSize =
+        bind.isIncomingOnly() ? getIncomingOnlyHomeSize() : const Size(940, 640);
     // Restore the location of the main window before window hide or show.
     await restoreWindowPosition(WindowType.Main);
+    if (await windowManager.isMaximized()) {
+      await windowManager.unmaximize();
+    }
+    await windowManager.setMinimumSize(fixedSize);
+    await windowManager.setMaximumSize(fixedSize);
+    await windowManager.setSize(fixedSize);
+    await windowManager.setMaximizable(false);
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
     final handledByUniLinks = await initUniLinks();
     debugPrint("handled by uni links: $handledByUniLinks");
@@ -175,8 +185,8 @@ void runMainApp(bool startService) async {
     }
     windowManager.setOpacity(1);
     windowManager.setTitle(getWindowName());
-    // Do not use `windowManager.setResizable()` here.
-    setResizable(!bind.isIncomingOnly());
+    // Lock main window size so UI never distorts on drag/resize.
+    setResizable(false);
   });
 }
 
@@ -543,23 +553,27 @@ class _AppState extends State<App> with WidgetsBindingObserver {
                     ),
                   ))
               : (context, child) {
-                  return Obx(() => Theme(
-                        data:
-                            MyTheme.resolveThemeData(MyTheme.rxThemeMode.value),
-                        child: Builder(builder: (context) {
-                          var w = _keepScaleBuilder(context, child);
-                          w = botToastBuilder(context, w);
-                          if ((isDesktop && desktopType == DesktopType.main) ||
-                              isWebDesktop) {
-                            w = keyListenerBuilder(context, w);
-                          }
-                          if (isLinux) {
-                            return buildVirtualWindowFrame(context, w);
-                          } else {
-                            return workaroundWindowBorder(context, w);
-                          }
-                        }),
-                      ));
+                  return LiquidGlassThemeFadeHost(
+                    onRegister: (fn) => MyTheme.onThemeTransition = fn,
+                    child: Obx(() => Theme(
+                          data: MyTheme.resolveThemeData(
+                              MyTheme.rxThemeMode.value),
+                          child: Builder(builder: (context) {
+                            var w = _keepScaleBuilder(context, child);
+                            w = botToastBuilder(context, w);
+                            if ((isDesktop &&
+                                    desktopType == DesktopType.main) ||
+                                isWebDesktop) {
+                              w = keyListenerBuilder(context, w);
+                            }
+                            if (isLinux) {
+                              return buildVirtualWindowFrame(context, w);
+                            } else {
+                              return workaroundWindowBorder(context, w);
+                            }
+                          }),
+                        )),
+                  );
                 },
         ),
       );
