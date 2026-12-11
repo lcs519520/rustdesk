@@ -2070,16 +2070,18 @@ async fn stun_ipv4_test(stun_server: &str) -> ResultType<(SocketAddr, String)> {
     })
 }
 
-static STUNS_V4: [&str; 3] = [
-    "stun.l.google.com:19302",
+pub static STUNS_V4: [&str; 5] = [
+    "stun.chat.bilibili.com:3478",
+    "stun.miwifi.com:3478",
     "stun.cloudflare.com:3478",
     "stun.nextcloud.com:3478",
+    "stun.l.google.com:19302",
 ];
 
 static STUNS_V6: [&str; 3] = [
-    "stun.l.google.com:19302",
     "stun.cloudflare.com:3478",
     "stun.nextcloud.com:3478",
+    "stun.l.google.com:19302",
 ];
 
 pub async fn test_nat_ipv4() -> ResultType<(SocketAddr, String)> {
@@ -2105,16 +2107,21 @@ pub async fn test_nat_ipv4() -> ResultType<(SocketAddr, String)> {
 async fn test_bind_ipv6() -> ResultType<SocketAddr> {
     let local_addr = SocketAddr::from(([0u16; 8], 0)); // [::]:0
     let socket = UdpSocket::bind(local_addr).await?;
-    let addr = STUNS_V6[0]
-        .to_socket_addrs()?
-        .filter(|x| x.is_ipv6())
-        .next()
-        .ok_or_else(|| {
-            anyhow!(
-                "Failed to resolve STUN ipv6 server address: {}",
-                STUNS_V6[0]
-            )
-        })?;
+    let mut resolved = None;
+    for stun in STUNS_V6 {
+        if let Ok(addrs) = stun.to_socket_addrs() {
+            if let Some(a) = addrs.filter(|x| x.is_ipv6()).next() {
+                resolved = Some(a);
+                break;
+            }
+        }
+    }
+    let addr = resolved.ok_or_else(|| {
+        anyhow!(
+            "Failed to resolve STUN ipv6 server address: {:?}",
+            STUNS_V6
+        )
+    })?;
     socket.connect(addr).await?;
     Ok(socket.local_addr()?)
 }

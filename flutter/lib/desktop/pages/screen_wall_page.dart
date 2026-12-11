@@ -463,6 +463,7 @@ class _WallScreenTile extends StatefulWidget {
 class _WallScreenTileState extends State<_WallScreenTile> {
   FFI? _ffi;
   String _status = 'idle'; // idle, connecting, connected, failed
+  bool _openingControl = false;
 
   Future<void> connect() async {
     if (_status == 'connecting' || _status == 'connected') return;
@@ -511,13 +512,23 @@ class _WallScreenTileState extends State<_WallScreenTile> {
   }
 
   Future<void> _openFullControlWindow() async {
+    if (_openingControl) return;
+    _openingControl = true;
     try {
+      // Disconnect the tile's live preview first so the full control window
+      // doesn't contend on the same peer.id session or double-encode video.
+      if (_ffi != null || _status == 'connecting' || _status == 'connected') {
+        await disconnect();
+        await Future.delayed(const Duration(milliseconds: 180));
+      }
       await rustDeskWinManager.newRemoteDesktop(
         widget.peer.id,
         password: widget.peer.password.isEmpty ? null : widget.peer.password,
       );
     } catch (_) {
       showToast('打开远程控制窗口失败');
+    } finally {
+      _openingControl = false;
     }
   }
 

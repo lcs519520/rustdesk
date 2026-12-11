@@ -428,16 +428,16 @@ impl Client {
                 .map_err(|e| anyhow!("Failed to secure tcp: {}", e))?;
         } else if let Some(udp) = udp.1.as_ref() {
             let tm = Instant::now();
+            let udp_wait_budget = std::cmp::max(rtt / 2, Duration::from_millis(250));
             loop {
                 let port = *udp.lock().unwrap();
                 if port > 0 {
                     break;
                 }
-                // await for 0.5 RTT
-                if tm.elapsed() > rtt / 2 {
+                if tm.elapsed() > udp_wait_budget {
                     break;
                 }
-                hbb_common::sleep(0.001).await;
+                hbb_common::sleep(0.002).await;
             }
         }
         // Stop UDP NAT test task if still running
@@ -4053,16 +4053,75 @@ pub mod peer_online {
     }
 }
 
+fn parse_stun_mapped_port(buf: &[u8]) -> Option<u16> {
+    if buf.len() < 20 {
+        return None;
+    }
+    // RFC 5389 Binding Success Response (0x0101) + Magic Cookie (0x2112A442)
+    if buf[0] != 0x01
+        || buf[1] != 0x01
+        || buf[4] != 0x21
+        || buf[5] != 0x12
+        || buf[6] != 0xA4
+        || buf[7] != 0x42
+    {
+        return None;
+    }
+    let msg_len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+    let end = std::cmp::min(buf.len(), 20 + msg_len);
+    let mut offset = 20usize;
+    while offset + 4 <= end {
+        let attr_type = u16::from_be_bytes([buf[offset], buf[offset + 1]]);
+        let attr_len = u16::from_be_bytes([buf[offset + 2], buf[offset + 3]]) as usize;
+        let val_start = offset + 4;
+        if val_start + attr_len > end {
+            break;
+        }
+        if attr_type == 0x0020 && attr_len >= 8 && buf[val_start + 1] == 0x01 {
+            // XOR-MAPPED-ADDRESS (IPv4)
+            let xport = u16::from_be_bytes([buf[val_start + 2], buf[val_start + 3]]);
+            let port = xport ^ 0x2112;
+            if port > 0 {
+                return Some(port);
+            }
+        } else if attr_type == 0x0001 && attr_len >= 8 && buf[val_start + 1] == 0x01 {
+            // MAPPED-ADDRESS (IPv4)
+            let port = u16::from_be_bytes([buf[val_start + 2], buf[val_start + 3]]);
+            if port > 0 {
+                return Some(port);
+            }
+        }
+        offset = val_start + ((attr_len + 3) & !3);
+    }
+    None
+}
+
 async fn test_udp_uat(
     udp_socket: Arc<UdpSocket>,
     server_addr: SocketAddr,
     udp_port: Arc<Mutex<u16>>,
     mut stop_udp_rx: oneshot::Receiver<()>,
 ) -> ResultType<()> {
-    let (tx, mut rx) = oneshot::channel::<_>();
-    tokio::spawn(async {
-        if let Ok(v) = crate::test_nat_ipv4().await {
-            tx.send(v).ok();
+    // Query domestic + global STUN servers directly from `udp_socket` so the
+    // returned external port is guaranteed to be the exact NAT mapping of this socket.
+    let stun_socket = udp_socket.clone();
+    tokio::spawn(async move {
+        let mut stun_req = [0u8; 20];
+        stun_req[0] = 0x00;
+        stun_req[1] = 0x01; // Binding Request
+        stun_req[4..8].copy_from_slice(&[0x21, 0x12, 0xA4, 0x42]); // Magic Cookie
+        let seed = hbb_common::time_based_rand().to_be_bytes();
+        stun_req[8..12].copy_from_slice(&seed);
+        stun_req[12..20].copy_from_slice(b"WFUDPNAT");
+        for stun_host in crate::common::STUNS_V4 {
+            let s = stun_socket.clone();
+            tokio::spawn(async move {
+                if let Ok(addrs) = tokio::net::lookup_host(stun_host).await {
+                    if let Some(addr) = addrs.into_iter().find(|a| a.is_ipv4()) {
+                        let _ = s.send_to(&stun_req, addr).await;
+                    }
+                }
+            });
         }
     });
 
@@ -4091,11 +4150,6 @@ async fn test_udp_uat(
 
     loop {
         tokio::select! {
-            Ok((addr, server)) = &mut rx => {
-                *udp_port.lock().unwrap() = addr.port();
-                log::debug!("UDP NAT test received response from {}: {}", addr, server);
-                break;
-            }
             _ = &mut stop_udp_rx => {
                 log::debug!("UDP NAT test received stop signal after {} packets", packets_sent);
                 break;
@@ -4123,6 +4177,11 @@ async fn test_udp_uat(
             res = udp_socket.recv(&mut buf[..]) => {
                 match res {
                     Ok(n) => {
+                        if let Some(port) = parse_stun_mapped_port(&buf[0..n]) {
+                            *udp_port.lock().unwrap() = port;
+                            log::debug!("UDP NAT test got exact socket port {} via STUN", port);
+                            break;
+                        }
                         match RendezvousMessage::parse_from_bytes(&buf[0..n]) {
                             Ok(msg_in) => {
                                 if let Some(rendezvous_message::Union::TestNatResponse(response)) = msg_in.union {

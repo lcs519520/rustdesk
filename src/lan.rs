@@ -161,24 +161,30 @@ fn get_ipaddr_by_peer<A: ToSocketAddrs>(peer: A) -> Option<IpAddr> {
     };
 }
 
-fn create_broadcast_sockets() -> Vec<UdpSocket> {
-    let mut ipv4s = Vec::new();
+fn create_broadcast_sockets() -> Vec<(UdpSocket, Option<Ipv4Addr>)> {
+    let mut ipv4s: Vec<(Ipv4Addr, Option<Ipv4Addr>)> = Vec::new();
     // TODO: maybe we should use a better way to get ipv4 addresses.
     // But currently, it's ok to use `[Ipv4Addr::UNSPECIFIED]` for discovery.
     // `default_net::get_interfaces()` causes undefined symbols error when `flutter build` on iOS simulator x86_64
     #[cfg(not(any(target_os = "ios")))]
     for interface in default_net::get_interfaces() {
         for ipv4 in &interface.ipv4 {
-            ipv4s.push(ipv4.addr.clone());
+            let bcast = Ipv4Addr::from(u32::from(ipv4.addr) | !u32::from(ipv4.netmask));
+            let directed = if !bcast.is_loopback() && !bcast.is_unspecified() && bcast != Ipv4Addr::BROADCAST {
+                Some(bcast)
+            } else {
+                None
+            };
+            ipv4s.push((ipv4.addr.clone(), directed));
         }
     }
-    ipv4s.push(Ipv4Addr::UNSPECIFIED); // for robustness
+    ipv4s.push((Ipv4Addr::UNSPECIFIED, None)); // for robustness
     let mut sockets = Vec::new();
-    for v4_addr in ipv4s {
+    for (v4_addr, directed_bcast) in ipv4s {
         // removing v4_addr.is_private() check, https://github.com/rustdesk/rustdesk/issues/4663
         if let Ok(s) = UdpSocket::bind(SocketAddr::from((v4_addr, 0))) {
             if s.set_broadcast(true).is_ok() {
-                sockets.push(s);
+                sockets.push((s, directed_bcast));
             }
         }
     }
@@ -186,8 +192,8 @@ fn create_broadcast_sockets() -> Vec<UdpSocket> {
 }
 
 fn send_query() -> ResultType<Vec<UdpSocket>> {
-    let sockets = create_broadcast_sockets();
-    if sockets.is_empty() {
+    let socket_pairs = create_broadcast_sockets();
+    if socket_pairs.is_empty() {
         bail!("Found no bindable ipv4 addresses");
     }
 
@@ -210,9 +216,15 @@ fn send_query() -> ResultType<Vec<UdpSocket>> {
     };
     msg_out.set_peer_discovery(peer);
     let out = msg_out.write_to_bytes()?;
-    let maddr = SocketAddr::from(([255, 255, 255, 255], get_broadcast_port()));
-    for socket in &sockets {
+    let bcast_port = get_broadcast_port();
+    let maddr = SocketAddr::from(([255, 255, 255, 255], bcast_port));
+    let mut sockets = Vec::with_capacity(socket_pairs.len());
+    for (socket, directed_bcast) in socket_pairs {
         allow_err!(socket.send_to(&out, maddr));
+        if let Some(bcast_ip) = directed_bcast {
+            allow_err!(socket.send_to(&out, SocketAddr::from((bcast_ip, bcast_port))));
+        }
+        sockets.push(socket);
     }
     log::info!("discover ping sent");
     Ok(sockets)
