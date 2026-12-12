@@ -659,35 +659,33 @@ impl Client {
     )> {
         let direct_failures = interface.get_lch().read().unwrap().direct_failures;
         let mut connect_timeout = 0;
-        const MIN: u64 = 2000;
-        if is_local || peer_nat_type == NatType::SYMMETRIC {
-            connect_timeout = MIN;
+        const MIN_LOCAL: u64 = 2000;
+        const MIN_REMOTE: u64 = 3500;
+        const MAX_WITH_RELAY: u64 = 4500;
+        if is_local {
+            connect_timeout = MIN_LOCAL;
+        } else if relay_server.is_empty() {
+            connect_timeout = CONNECT_TIMEOUT;
         } else {
-            if relay_server.is_empty() {
-                connect_timeout = CONNECT_TIMEOUT;
-            } else {
-                if peer_nat_type == NatType::ASYMMETRIC {
-                    let mut my_nat_type = my_nat_type;
-                    if my_nat_type == NatType::UNKNOWN_NAT as i32 {
-                        my_nat_type = crate::get_nat_type(100).await;
-                    }
-                    if my_nat_type == NatType::ASYMMETRIC as i32 {
-                        connect_timeout = CONNECT_TIMEOUT;
-                        if direct_failures > 0 {
-                            connect_timeout = punch_time_used * 6;
-                        }
-                    } else if my_nat_type == NatType::SYMMETRIC as i32 {
-                        connect_timeout = MIN;
-                    }
+            if peer_nat_type == NatType::ASYMMETRIC {
+                let mut my_nat_type = my_nat_type;
+                if my_nat_type == NatType::UNKNOWN_NAT as i32 {
+                    my_nat_type = crate::get_nat_type(100).await;
                 }
-                if connect_timeout == 0 {
-                    let n = if direct_failures > 0 { 3 } else { 6 };
-                    connect_timeout = punch_time_used * (n as u64);
+                if my_nat_type == NatType::ASYMMETRIC as i32 {
+                    connect_timeout = MAX_WITH_RELAY;
+                    if direct_failures > 0 {
+                        connect_timeout = std::cmp::min(punch_time_used * 6, MAX_WITH_RELAY);
+                    }
+                } else if my_nat_type == NatType::SYMMETRIC as i32 {
+                    connect_timeout = MIN_REMOTE;
                 }
             }
-            if connect_timeout < MIN {
-                connect_timeout = MIN;
+            if connect_timeout == 0 {
+                let n = if direct_failures > 0 { 3 } else { 6 };
+                connect_timeout = punch_time_used * (n as u64);
             }
+            connect_timeout = connect_timeout.clamp(MIN_REMOTE, MAX_WITH_RELAY);
         }
         log::info!("peer address: {}, timeout: {}", peer, connect_timeout);
         let start = std::time::Instant::now();
@@ -4286,15 +4284,22 @@ async fn udp_nat_connect(
     typ: &'static str,
     ms_timeout: u64,
 ) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
-    let punch_res = if let Some(addr) = peer_addr {
-        crate::punch_udp_to(socket.clone(), addr, false).await
-    } else {
-        crate::punch_udp(socket.clone(), false).await
+    let punch_fut = async {
+        if let Some(addr) = peer_addr {
+            crate::punch_udp_to(socket.clone(), addr, false).await
+        } else {
+            crate::punch_udp(socket.clone(), false)
+                .await
+                .map(|r| (socket.clone(), r))
+        }
     };
-    punch_res.map_err(|err| {
-        log::debug!("{err}");
-        anyhow!(err)
-    })?;
+    let (socket, _) = timeout(ms_timeout, punch_fut)
+        .await
+        .map_err(|_| anyhow!("UDP punch timed out after {}ms", ms_timeout))?
+        .map_err(|err| {
+            log::debug!("{err}");
+            anyhow!(err)
+        })?;
     let res = KcpStream::connect(socket, Duration::from_millis(ms_timeout))
         .await
         .map_err(|err| {

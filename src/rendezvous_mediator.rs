@@ -917,11 +917,12 @@ async fn udp_nat_listen(
     let tm = Instant::now();
     let socket_cloned = socket.clone();
     let func = async {
-        let res = if peer_addr.is_ipv4() {
+        let (socket, res) = if peer_addr.is_ipv4() {
             crate::punch_udp_to(socket.clone(), peer_addr, true).await?
         } else {
             socket.connect(peer_addr).await?;
-            crate::punch_udp(socket.clone(), true).await?
+            let res = crate::punch_udp(socket.clone(), true).await?;
+            (socket, res)
         };
         let stream = crate::kcp_stream::KcpStream::accept(
             socket,

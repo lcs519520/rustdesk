@@ -2107,6 +2107,29 @@ pub async fn test_nat_ipv4() -> ResultType<(SocketAddr, String)> {
 async fn test_bind_ipv6() -> ResultType<SocketAddr> {
     let local_addr = SocketAddr::from(([0u16; 8], 0)); // [::]:0
     let socket = UdpSocket::bind(local_addr).await?;
+    // Prefer direct China + global literal IPv6 probes first (zero DNS/STUN dependency)
+    const DIRECT_V6_TARGETS: [&str; 3] = [
+        "[2400:3200::1]:53",         // AliDNS IPv6
+        "[2402:4e00::]:53",          // DNSPod IPv6
+        "[2606:4700:4700::1111]:53", // Cloudflare IPv6
+    ];
+    for target in DIRECT_V6_TARGETS {
+        if let Ok(addr) = target.parse::<SocketAddr>() {
+            if socket.connect(addr).await.is_ok() {
+                if let Ok(local) = socket.local_addr() {
+                    if let std::net::IpAddr::V6(ip) = local.ip() {
+                        if !ip.is_loopback()
+                            && !ip.is_unspecified()
+                            && !ip.is_multicast()
+                            && (ip.segments()[0] & 0xe000) == 0x2000
+                        {
+                            return Ok(local);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut resolved = None;
     for stun in STUNS_V6 {
         if let Ok(addrs) = stun.to_socket_addrs() {
@@ -2211,6 +2234,18 @@ pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
     }))
 }
 
+fn next_rand_port(state: &mut u64) -> u16 {
+    let mut x = *state;
+    if x == 0 {
+        x = 0x9e37_79b9_7f4a_7c15;
+    }
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    1025 + ((x % 64500) as u16)
+}
+
 async fn send_udp_port_spray(sock: &UdpSocket, base: SocketAddr) {
     let base_port = base.port();
     for delta in 1u16..=16u16 {
@@ -2229,19 +2264,131 @@ async fn send_udp_port_spray(sock: &UdpSocket, base: SocketAddr) {
     }
 }
 
+async fn send_birthday_spray(
+    sock: Arc<UdpSocket>,
+    peer_ip: std::net::IpAddr,
+    count: usize,
+    mut rng_state: u64,
+    mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    for i in 0..count {
+        if *cancel_rx.borrow() {
+            return;
+        }
+        let port = next_rand_port(&mut rng_state);
+        sock.send_to(&[], SocketAddr::new(peer_ip, port)).await.ok();
+        // Pace in small batches so router conntrack queues never overflow
+        if (i + 1) % 20 == 0 {
+            tokio::select! {
+                _ = cancel_rx.changed() => return,
+                _ = hbb_common::sleep(0.003) => {}
+            }
+        }
+    }
+}
+
+fn spawn_birthday_aux_sockets(
+    peer_addr: SocketAddr,
+    listen: bool,
+    count: usize,
+    win_tx: tokio::sync::mpsc::UnboundedSender<(Arc<UdpSocket>, SocketAddr, Option<bytes::BytesMut>)>,
+    cancel_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    tokio::spawn(async move {
+        let mut cancel_outer = cancel_rx.clone();
+        for i in 0..count {
+            if *cancel_outer.borrow() {
+                return;
+            }
+            if let Ok(raw_sock) = UdpSocket::bind("0.0.0.0:0").await {
+                let aux = Arc::new(raw_sock);
+                aux.send_to(&[], peer_addr).await.ok();
+                let mut rx_cancel = cancel_rx.clone();
+                let tx_win = win_tx.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1500];
+                    let mut resend_stage = 0u8;
+                    let mut next_resend = Duration::from_millis(400);
+                    loop {
+                        tokio::select! {
+                            _ = rx_cancel.changed() => break,
+                            _ = hbb_common::sleep(next_resend.as_secs_f32()), if resend_stage < 3 => {
+                                aux.send_to(&[], peer_addr).await.ok();
+                                resend_stage += 1;
+                                next_resend = Duration::from_millis(600);
+                            }
+                            res = aux.recv_from(&mut buf) => match res {
+                                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset
+                                    || e.kind() == std::io::ErrorKind::WouldBlock
+                                    || e.raw_os_error() == Some(10054) =>
+                                {
+                                    continue;
+                                }
+                                Err(_) => break,
+                                Ok((n, src_addr)) => {
+                                    // Ignore any stray STUN packets
+                                    if n >= 20 && buf[4..8] == [0x21, 0x12, 0xA4, 0x42] {
+                                        continue;
+                                    }
+                                    if listen {
+                                        if n == 0 {
+                                            // Echo back to keep the NAT3 pinhole open & wake Connector
+                                            aux.send_to(&[], src_addr).await.ok();
+                                            continue;
+                                        }
+                                        let _ = tx_win.send((
+                                            aux.clone(),
+                                            src_addr,
+                                            Some(bytes::BytesMut::from(&buf[..n])),
+                                        ));
+                                        break;
+                                    } else {
+                                        let _ = tx_win.send((aux.clone(), src_addr, None));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            // Pace socket creation in small batches (16 per 4ms ~= 56ms total)
+            if (i + 1) % 16 == 0 {
+                tokio::select! {
+                    _ = cancel_outer.changed() => return,
+                    _ = hbb_common::sleep(0.004) => {}
+                }
+            }
+        }
+    });
+}
+
 pub async fn punch_udp_to(
     socket: Arc<UdpSocket>,
     peer_addr: SocketAddr,
     listen: bool,
-) -> ResultType<Option<bytes::BytesMut>> {
+) -> ResultType<(Arc<UdpSocket>, Option<bytes::BytesMut>)> {
     let mut retry_interval = Duration::from_millis(15);
     const MAX_INTERVAL: Duration = Duration::from_millis(100);
-    const MAX_TIME: Duration = Duration::from_secs(25);
+    const MAX_TIME: Duration = Duration::from_secs(10);
+    const BIRTHDAY_AUX_SOCKETS: usize = 224;
+    const BIRTHDAY_SPRAY_PER_ROUND: usize = 320;
     let mut packets_sent = 0usize;
     let mut target_addr = peer_addr;
     let mut learned = false;
 
-    // Initial burst to target_addr plus nearby ports for symmetric/sequential NATs
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let (win_tx, mut win_rx) =
+        tokio::sync::mpsc::unbounded_channel::<(Arc<UdpSocket>, SocketAddr, Option<bytes::BytesMut>)>();
+
+    let mut rng_seed: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15)
+        ^ ((peer_addr.port() as u64) << 17)
+        ^ if listen { 0x517c_c1b7_2722_0a95 } else { 0xa5a5_5a5a_f00d_cafe };
+
+    // Phase 1: Initial burst to target_addr plus +-16 nearby ports
     for i in 0..3 {
         if i > 0 {
             hbb_common::sleep(0.01).await;
@@ -2254,12 +2401,15 @@ pub async fn punch_udp_to(
     let mut last_send_time = Instant::now();
     let tm = Instant::now();
     let mut data = [0u8; 1500];
-    let mut spray_rounds = 1usize;
+    let mut birthday_rounds = 0u8;
+    let mut aux_spawned = false;
 
     loop {
         tokio::select! {
             _ = hbb_common::sleep(retry_interval.as_secs_f32()) => {
-                if tm.elapsed() > MAX_TIME {
+                let total_elapsed = tm.elapsed();
+                if total_elapsed > MAX_TIME {
+                    let _ = cancel_tx.send(true);
                     bail!("UDP punch is timed out, stop sending packets after {:?} packets", packets_sent);
                 }
                 let elapsed = last_send_time.elapsed();
@@ -2267,9 +2417,44 @@ pub async fn punch_udp_to(
                 if elapsed >= retry_interval {
                     socket.send_to(&[], target_addr).await.ok();
                     packets_sent += 1;
-                    if !learned && spray_rounds < 3 {
-                        send_udp_port_spray(&socket, peer_addr).await;
-                        spray_rounds += 1;
+
+                    // Phase 2: Birthday Paradox NAT3 <-> NAT4 traversal after 250ms
+                    if !learned && total_elapsed >= Duration::from_millis(250) && birthday_rounds == 0 {
+                        birthday_rounds = 1;
+                        log::info!(
+                            "UDP punch entering Birthday Paradox NAT4 mode (peer={}, aux={}, spray={})",
+                            peer_addr,
+                            BIRTHDAY_AUX_SOCKETS,
+                            BIRTHDAY_SPRAY_PER_ROUND
+                        );
+                        if !aux_spawned {
+                            aux_spawned = true;
+                            spawn_birthday_aux_sockets(
+                                peer_addr,
+                                listen,
+                                BIRTHDAY_AUX_SOCKETS,
+                                win_tx.clone(),
+                                cancel_rx.clone(),
+                            );
+                        }
+                        rng_seed = rng_seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                        tokio::spawn(send_birthday_spray(
+                            socket.clone(),
+                            peer_addr.ip(),
+                            BIRTHDAY_SPRAY_PER_ROUND,
+                            rng_seed,
+                            cancel_rx.clone(),
+                        ));
+                    } else if !learned && total_elapsed >= Duration::from_millis(1100) && birthday_rounds == 1 {
+                        birthday_rounds = 2;
+                        rng_seed = rng_seed.wrapping_add(0xbf58_476d_1ce4_e5b9);
+                        tokio::spawn(send_birthday_spray(
+                            socket.clone(),
+                            peer_addr.ip(),
+                            BIRTHDAY_SPRAY_PER_ROUND,
+                            rng_seed,
+                            cancel_rx.clone(),
+                        ));
                     }
 
                     retry_interval = std::cmp::min(
@@ -2279,6 +2464,20 @@ pub async fn punch_udp_to(
                     last_send_time = Instant::now();
                 }
             }
+            Some((win_sock, src_addr, first_payload)) = win_rx.recv() => {
+                let _ = cancel_tx.send(true);
+                log::info!(
+                    "UDP Birthday Paradox punch succeeded on aux socket {:?} <-> {} in {:?}",
+                    win_sock.local_addr(),
+                    src_addr,
+                    tm.elapsed()
+                );
+                win_sock.connect(src_addr).await?;
+                if !listen {
+                    win_sock.send(&[]).await.ok();
+                }
+                return Ok((win_sock, first_payload));
+            }
             res = socket.recv_from(&mut data) => match res {
                 Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset
                     || e.kind() == std::io::ErrorKind::WouldBlock
@@ -2287,7 +2486,10 @@ pub async fn punch_udp_to(
                     // Ignore Windows WSAECONNRESET (ICMP Port Unreachable from spray/closed port)
                     continue;
                 }
-                Err(e) => bail!("UDP punch failed, {packets_sent} packets sent: {e}"),
+                Err(e) => {
+                    let _ = cancel_tx.send(true);
+                    bail!("UDP punch failed, {packets_sent} packets sent: {e}");
+                }
                 Ok((n, src_addr)) => {
                     // Ignore late STUN replies arriving on the same socket.
                     if n >= 20 && data[4..8] == [0x21, 0x12, 0xA4, 0x42] {
@@ -2300,9 +2502,10 @@ pub async fn punch_udp_to(
                     }
                     if src_addr != target_addr {
                         log::info!(
-                            "UDP punch learned dynamic peer addr {} (hint was {})",
+                            "UDP punch learned dynamic peer addr {} (hint was {}) in {:?}",
                             src_addr,
-                            peer_addr
+                            peer_addr,
+                            tm.elapsed()
                         );
                         target_addr = src_addr;
                     }
@@ -2312,12 +2515,14 @@ pub async fn punch_udp_to(
                             socket.send_to(&[], target_addr).await.ok();
                             continue;
                         }
+                        let _ = cancel_tx.send(true);
                         socket.connect(target_addr).await?;
-                        return Ok(Some(bytes::BytesMut::from(&data[..n])));
+                        return Ok((socket, Some(bytes::BytesMut::from(&data[..n]))));
                     }
+                    let _ = cancel_tx.send(true);
                     socket.connect(target_addr).await?;
                     socket.send(&[]).await.ok();
-                    return Ok(None);
+                    return Ok((socket, None));
                 }
             }
         }
