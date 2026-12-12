@@ -509,10 +509,9 @@ impl Client {
                             feedback = ph.feedback;
                             let s = udp.0.take();
                             if ph.is_udp && s.is_some() {
-                                if let Some(s) = s {
-                                    allow_err!(s.connect(peer_addr).await);
-                                    udp.0 = Some(s);
-                                }
+                                // Keep IPv4 UDP punch socket unconnected so punch_udp_to() can
+                                // learn the peer's real Symmetric NAT port via recv_from().
+                                udp.0 = s;
                             }
                             let s = ipv6.0.take();
                             if !ph.socket_addr_v6.is_empty() && s.is_some() {
@@ -541,7 +540,7 @@ impl Client {
                             if addr.port() > 0 {
                                 if s.connect(addr).await.is_ok() {
                                     connect_futures
-                                        .push(udp_nat_connect(s, "IPv6", CONNECT_TIMEOUT).boxed());
+                                        .push(udp_nat_connect(s, None, "IPv6", CONNECT_TIMEOUT).boxed());
                                 }
                             }
                         }
@@ -697,10 +696,10 @@ impl Client {
             .boxed(),
         );
         if let Some(udp_socket_nat) = udp_socket_nat {
-            connect_futures.push(udp_nat_connect(udp_socket_nat, "UDP", connect_timeout).boxed());
+            connect_futures.push(udp_nat_connect(udp_socket_nat, Some(peer), "UDP", connect_timeout).boxed());
         }
         if let Some(udp_socket_v6) = udp_socket_v6 {
-            connect_futures.push(udp_nat_connect(udp_socket_v6, "IPv6", connect_timeout).boxed());
+            connect_futures.push(udp_nat_connect(udp_socket_v6, None, "IPv6", connect_timeout).boxed());
         }
         // Run all connection attempts concurrently, return the first successful one
         let (mut conn, kcp, mut typ) = match select_ok(connect_futures).await {
@@ -4217,15 +4216,19 @@ async fn test_udp_uat(
 #[inline]
 async fn udp_nat_connect(
     socket: Arc<UdpSocket>,
+    peer_addr: Option<SocketAddr>,
     typ: &'static str,
     ms_timeout: u64,
 ) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
-    crate::punch_udp(socket.clone(), false)
-        .await
-        .map_err(|err| {
-            log::debug!("{err}");
-            anyhow!(err)
-        })?;
+    let punch_res = if let Some(addr) = peer_addr {
+        crate::punch_udp_to(socket.clone(), addr, false).await
+    } else {
+        crate::punch_udp(socket.clone(), false).await
+    };
+    punch_res.map_err(|err| {
+        log::debug!("{err}");
+        anyhow!(err)
+    })?;
     let res = KcpStream::connect(socket, Duration::from_millis(ms_timeout))
         .await
         .map_err(|err| {

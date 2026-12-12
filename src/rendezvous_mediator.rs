@@ -587,9 +587,16 @@ impl RendezvousMediator {
             .await;
         }
         let relay_server = self.get_relay_server(ph.relay_server);
-        // for ensure, websocket go relay directly
-        if ph.nat_type.enum_value() == Ok(NatType::SYMMETRIC)
-            || Config::get_nat_type() == NatType::SYMMETRIC as i32
+        // Allow UDP hole punching whenever at least one side is Cone NAT (unconnected
+        // recv_from in punch_udp_to can learn a Symmetric peer's dynamic external port).
+        let peer_symmetric = ph.nat_type.enum_value() == Ok(NatType::SYMMETRIC);
+        let self_symmetric = Config::get_nat_type() == NatType::SYMMETRIC as i32;
+        let symmetric_blocked = if ph.udp_port > 0 {
+            peer_symmetric && self_symmetric
+        } else {
+            peer_symmetric || self_symmetric
+        };
+        if symmetric_blocked
             || relay
             || (config::is_disable_tcp_listen() && ph.udp_port <= 0)
         {
@@ -874,8 +881,12 @@ async fn udp_nat_listen(
     let tm = Instant::now();
     let socket_cloned = socket.clone();
     let func = async {
-        socket.connect(peer_addr).await?;
-        let res = crate::punch_udp(socket.clone(), true).await?;
+        let res = if peer_addr.is_ipv4() {
+            crate::punch_udp_to(socket.clone(), peer_addr, true).await?
+        } else {
+            socket.connect(peer_addr).await?;
+            crate::punch_udp(socket.clone(), true).await?
+        };
         let stream = crate::kcp_stream::KcpStream::accept(
             socket,
             Duration::from_millis(CONNECT_TIMEOUT as _),

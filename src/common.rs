@@ -2211,6 +2211,114 @@ pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
     }))
 }
 
+async fn send_udp_port_spray(sock: &UdpSocket, base: SocketAddr) {
+    let base_port = base.port();
+    for delta in 1u16..=16u16 {
+        let p_up = base_port.wrapping_add(delta);
+        if p_up > 0 {
+            let mut a = base;
+            a.set_port(p_up);
+            sock.send_to(&[], a).await.ok();
+        }
+        let p_dn = base_port.wrapping_sub(delta);
+        if p_dn > 0 {
+            let mut a = base;
+            a.set_port(p_dn);
+            sock.send_to(&[], a).await.ok();
+        }
+    }
+}
+
+pub async fn punch_udp_to(
+    socket: Arc<UdpSocket>,
+    peer_addr: SocketAddr,
+    listen: bool,
+) -> ResultType<Option<bytes::BytesMut>> {
+    let mut retry_interval = Duration::from_millis(15);
+    const MAX_INTERVAL: Duration = Duration::from_millis(100);
+    const MAX_TIME: Duration = Duration::from_secs(25);
+    let mut packets_sent = 0usize;
+    let mut target_addr = peer_addr;
+    let mut learned = false;
+
+    // Initial burst to target_addr plus nearby ports for symmetric/sequential NATs
+    for i in 0..3 {
+        if i > 0 {
+            hbb_common::sleep(0.01).await;
+        }
+        socket.send_to(&[], target_addr).await.ok();
+        packets_sent += 1;
+    }
+    send_udp_port_spray(&socket, peer_addr).await;
+
+    let mut last_send_time = Instant::now();
+    let tm = Instant::now();
+    let mut data = [0u8; 1500];
+    let mut spray_rounds = 1usize;
+
+    loop {
+        tokio::select! {
+            _ = hbb_common::sleep(retry_interval.as_secs_f32()) => {
+                if tm.elapsed() > MAX_TIME {
+                    bail!("UDP punch is timed out, stop sending packets after {:?} packets", packets_sent);
+                }
+                let elapsed = last_send_time.elapsed();
+
+                if elapsed >= retry_interval {
+                    socket.send_to(&[], target_addr).await.ok();
+                    packets_sent += 1;
+                    if !learned && spray_rounds < 3 {
+                        send_udp_port_spray(&socket, peer_addr).await;
+                        spray_rounds += 1;
+                    }
+
+                    retry_interval = std::cmp::min(
+                        Duration::from_millis((retry_interval.as_millis() as f64 * 1.25) as u64),
+                        MAX_INTERVAL
+                    );
+                    last_send_time = Instant::now();
+                }
+            }
+            res = socket.recv_from(&mut data) => match res {
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset
+                    || e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.raw_os_error() == Some(10054) =>
+                {
+                    // Ignore Windows WSAECONNRESET (ICMP Port Unreachable from spray/closed port)
+                    continue;
+                }
+                Err(e) => bail!("UDP punch failed, {packets_sent} packets sent: {e}"),
+                Ok((n, src_addr)) => {
+                    // Ignore stale STUN replies or packets from unrelated hosts
+                    if src_addr.ip() != peer_addr.ip() {
+                        continue;
+                    }
+                    if src_addr != target_addr {
+                        log::info!(
+                            "UDP punch learned dynamic peer addr {} (hint was {})",
+                            src_addr,
+                            peer_addr
+                        );
+                        target_addr = src_addr;
+                    }
+                    learned = true;
+                    if listen {
+                        if n == 0 {
+                            socket.send_to(&[], target_addr).await.ok();
+                            continue;
+                        }
+                        socket.connect(target_addr).await?;
+                        return Ok(Some(bytes::BytesMut::from(&data[..n])));
+                    }
+                    socket.connect(target_addr).await?;
+                    socket.send(&[]).await.ok();
+                    return Ok(None);
+                }
+            }
+        }
+    }
+}
+
 pub async fn punch_udp(
     socket: Arc<UdpSocket>,
     listen: bool,
