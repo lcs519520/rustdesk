@@ -26,10 +26,13 @@ class _ScreenWallPageState extends State<ScreenWallPage>
   @override
   bool get wantKeepAlive => true;
 
+  static const Size _lockedMainSize = Size(940, 640);
   _WallLayout _layout = _WallLayout.adaptive;
   final List<Peer> _wallPeers = [];
   final Map<String, GlobalKey<_WallScreenTileState>> _tileKeys = {};
   bool _isFullscreen = false;
+  bool _togglingFullscreen = false;
+  Offset? _preFullscreenPosition;
 
   List<Peer> _availablePeers() {
     final peers = <String, Peer>{};
@@ -107,12 +110,62 @@ class _ScreenWallPageState extends State<ScreenWallPage>
     });
   }
 
+  Future<void> _restoreLockedMainWindow() async {
+    try {
+      if (await windowManager.isFullScreen()) {
+        await windowManager.setFullScreen(false);
+      }
+      if (await windowManager.isMaximized()) {
+        await windowManager.unmaximize();
+      }
+      if (isWin10) {
+        await windowManager.setAsFrameless();
+      }
+      await windowManager.setMinimumSize(_lockedMainSize);
+      await windowManager.setMaximumSize(_lockedMainSize);
+      await windowManager.setSize(_lockedMainSize);
+      await windowManager.setMaximizable(false);
+      await windowManager.setResizable(false);
+      if (_preFullscreenPosition != null) {
+        await windowManager.setPosition(_preFullscreenPosition!);
+      } else {
+        await windowManager.center();
+      }
+    } catch (_) {}
+  }
+
   Future<void> _toggleFullscreen() async {
-    final next = !_isFullscreen;
-    await windowManager.setFullScreen(next);
-    if (mounted) {
-      setState(() => _isFullscreen = next);
+    if (_togglingFullscreen) return;
+    _togglingFullscreen = true;
+    try {
+      final next = !_isFullscreen;
+      if (next) {
+        try {
+          _preFullscreenPosition = await windowManager.getPosition();
+        } catch (_) {}
+        // Temporarily release the 940x640 fixed-size lock so OS fullscreen fits the monitor.
+        await windowManager.setMaximumSize(const Size(16384, 16384));
+        await windowManager.setResizable(true);
+        await windowManager.setMaximizable(true);
+        await windowManager.setFullScreen(true);
+      } else {
+        await _restoreLockedMainWindow();
+      }
+      if (mounted) {
+        setState(() => _isFullscreen = next);
+      }
+    } finally {
+      _togglingFullscreen = false;
     }
+  }
+
+  @override
+  void dispose() {
+    if (_isFullscreen) {
+      _isFullscreen = false;
+      _restoreLockedMainWindow();
+    }
+    super.dispose();
   }
 
   int _columnsFor(double width) {
@@ -138,8 +191,6 @@ class _ScreenWallPageState extends State<ScreenWallPage>
   Widget build(BuildContext context) {
     super.build(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor =
-        isDark ? const Color(0xFF0B111C) : const Color(0xFFEEF4FC);
     final cardColor = isDark ? const Color(0xBA1D293E) : Colors.white;
     final borderColor =
         isDark ? const Color(0x3894B8E8) : const Color(0xD8D7E4F4);

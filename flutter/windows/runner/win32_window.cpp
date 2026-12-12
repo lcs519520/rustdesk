@@ -130,18 +130,27 @@ void Win32Window::UpdateWin10RoundedRegion(HWND hwnd) {
   if (!hwnd || !IsWindow(hwnd)) {
     return;
   }
-  const bool zoomed = IsZoomed(hwnd) != FALSE;
+  RECT win_rect = {};
+  RECT client_rect = {};
+  if (!GetWindowRect(hwnd, &win_rect) || !GetClientRect(hwnd, &client_rect)) {
+    return;
+  }
+  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi = {};
+  mi.cbSize = sizeof(mi);
+  const bool fullscreen =
+      GetMonitorInfo(monitor, &mi) != FALSE &&
+      win_rect.left <= mi.rcMonitor.left &&
+      win_rect.top <= mi.rcMonitor.top &&
+      win_rect.right >= mi.rcMonitor.right &&
+      win_rect.bottom >= mi.rcMonitor.bottom;
+  const bool zoomed = IsZoomed(hwnd) != FALSE || fullscreen;
   if (zoomed) {
     if (!has_rgn_applied_ || !last_rgn_zoomed_) {
       SetWindowRgn(hwnd, nullptr, TRUE);
       last_rgn_zoomed_ = true;
       has_rgn_applied_ = true;
     }
-    return;
-  }
-  RECT win_rect = {};
-  RECT client_rect = {};
-  if (!GetWindowRect(hwnd, &win_rect) || !GetClientRect(hwnd, &client_rect)) {
     return;
   }
   POINT top_left = {client_rect.left, client_rect.top};
@@ -158,7 +167,6 @@ void Win32Window::UpdateWin10RoundedRegion(HWND hwnd) {
   const int right = left + client_w;
   const int bottom = top + client_h;
 
-  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   const int corner_diameter = static_cast<int>(24.0 * (dpi / 96.0) + 0.5);
 
