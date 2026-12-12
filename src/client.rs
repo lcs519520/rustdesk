@@ -463,7 +463,13 @@ impl Client {
             version: crate::VERSION.to_owned(),
             udp_port: udp_nat_port as _,
             force_relay: interface.is_force_relay(),
-            socket_addr_v6: ipv6.1.unwrap_or_default(),
+            // When no public IPv6 is available, carry our STUN-discovered public IPv4
+            // endpoint in socket_addr_v6 so the peer can punch to our real public IP even if
+            // hbbs only sees a hairpin/SNAT private address for us (e.g. hbbs in the same LAN).
+            socket_addr_v6: match ipv6.1.take() {
+                Some(v6) if !v6.is_empty() => v6,
+                _ => stun_v4_hint_bytes(udp_nat_port as u16),
+            },
             ..Default::default()
         });
         for i in 1..=3 {
@@ -4052,6 +4058,65 @@ pub mod peer_online {
     }
 }
 
+lazy_static::lazy_static! {
+    // Last STUN-discovered public IPv4 endpoint of the UDP punch socket.
+    static ref STUN_PUBLIC_V4: Mutex<Option<(std::net::Ipv4Addr, u16)>> = Mutex::new(None);
+}
+
+fn stun_v4_hint_bytes(udp_nat_port: u16) -> bytes::Bytes {
+    if udp_nat_port == 0 {
+        return Default::default();
+    }
+    if let Some((ip, port)) = *STUN_PUBLIC_V4.lock().unwrap() {
+        if port == udp_nat_port {
+            let addr = SocketAddr::new(std::net::IpAddr::V4(ip), port);
+            return AddrMangle::encode(addr).into();
+        }
+    }
+    Default::default()
+}
+
+fn parse_stun_mapped_addr(buf: &[u8]) -> Option<(std::net::Ipv4Addr, u16)> {
+    if buf.len() < 20 {
+        return None;
+    }
+    if buf[0] != 0x01 || buf[1] != 0x01 || buf[4..8] != [0x21, 0x12, 0xA4, 0x42] {
+        return None;
+    }
+    let msg_len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+    let end = std::cmp::min(buf.len(), 20 + msg_len);
+    let mut offset = 20usize;
+    while offset + 4 <= end {
+        let attr_type = u16::from_be_bytes([buf[offset], buf[offset + 1]]);
+        let attr_len = u16::from_be_bytes([buf[offset + 2], buf[offset + 3]]) as usize;
+        let v = offset + 4;
+        if v + attr_len > end {
+            break;
+        }
+        if attr_type == 0x0020 && attr_len >= 8 && buf[v + 1] == 0x01 {
+            let port = u16::from_be_bytes([buf[v + 2], buf[v + 3]]) ^ 0x2112;
+            let ip = std::net::Ipv4Addr::new(
+                buf[v + 4] ^ 0x21,
+                buf[v + 5] ^ 0x12,
+                buf[v + 6] ^ 0xA4,
+                buf[v + 7] ^ 0x42,
+            );
+            if port > 0 {
+                return Some((ip, port));
+            }
+        } else if attr_type == 0x0001 && attr_len >= 8 && buf[v + 1] == 0x01 {
+            let port = u16::from_be_bytes([buf[v + 2], buf[v + 3]]);
+            let ip = std::net::Ipv4Addr::new(buf[v + 4], buf[v + 5], buf[v + 6], buf[v + 7]);
+            if port > 0 {
+                return Some((ip, port));
+            }
+        }
+        offset = v + ((attr_len + 3) & !3);
+    }
+    None
+}
+
+#[allow(dead_code)]
 fn parse_stun_mapped_port(buf: &[u8]) -> Option<u16> {
     if buf.len() < 20 {
         return None;
@@ -4176,7 +4241,8 @@ async fn test_udp_uat(
             res = udp_socket.recv(&mut buf[..]) => {
                 match res {
                     Ok(n) => {
-                        if let Some(port) = parse_stun_mapped_port(&buf[0..n]) {
+                        if let Some((ip, port)) = parse_stun_mapped_addr(&buf[0..n]) {
+                            *STUN_PUBLIC_V4.lock().unwrap() = Some((ip, port));
                             *udp_port.lock().unwrap() = port;
                             log::debug!("UDP NAT test got exact socket port {} via STUN", port);
                             break;

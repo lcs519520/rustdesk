@@ -574,10 +574,20 @@ impl RendezvousMediator {
             return Ok(());
         }
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
+        // New WanFeng clients carry their STUN public IPv4 endpoint in socket_addr_v6.
+        let stun_v4_hint = if !ph.socket_addr_v6.is_empty()
+            && peer_addr_v6.is_ipv4()
+            && peer_addr_v6.port() > 0
+            && is_public_ipv4(&peer_addr_v6)
+        {
+            Some(peer_addr_v6)
+        } else {
+            None
+        };
         let relay = use_ws() || Config::is_proxy() || ph.force_relay;
         let mut socket_addr_v6 = Default::default();
         let control_permissions = ph.control_permissions.into_option();
-        if peer_addr_v6.port() > 0 && !relay {
+        if peer_addr_v6.port() > 0 && !relay && stun_v4_hint.is_none() {
             socket_addr_v6 = start_ipv6(
                 peer_addr_v6,
                 peer_addr,
@@ -626,6 +636,16 @@ impl RendezvousMediator {
             ..Default::default()
         };
         if ph.udp_port > 0 {
+            if let Some(hint) = stun_v4_hint {
+                if !is_public_ipv4(&peer_addr) && hint.ip() != peer_addr.ip() {
+                    log::info!(
+                        "UDP punch uses peer STUN public addr {} instead of hbbs-seen {}",
+                        hint.ip(),
+                        peer_addr.ip()
+                    );
+                    peer_addr.set_ip(hint.ip());
+                }
+            }
             peer_addr.set_port(ph.udp_port as u16);
             self.punch_udp_hole(peer_addr, server, msg_punch, control_permissions)
                 .await?;
@@ -842,6 +862,22 @@ impl Sink<'_> {
             Sink::Framed(socket, addr) => socket.send(msg, addr.to_owned()).await,
             Sink::Stream(stream) => stream.send(msg).await,
         }
+    }
+}
+
+fn is_public_ipv4(addr: &SocketAddr) -> bool {
+    match addr.ip() {
+        std::net::IpAddr::V4(ip) => {
+            let o = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || (o[0] == 100 && (o[1] & 0xC0) == 64))
+        }
+        _ => false,
     }
 }
 

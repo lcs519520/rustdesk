@@ -2289,8 +2289,13 @@ pub async fn punch_udp_to(
                 }
                 Err(e) => bail!("UDP punch failed, {packets_sent} packets sent: {e}"),
                 Ok((n, src_addr)) => {
-                    // Ignore stale STUN replies or packets from unrelated hosts
-                    if src_addr.ip() != peer_addr.ip() {
+                    // Ignore late STUN replies arriving on the same socket.
+                    if n >= 20 && data[4..8] == [0x21, 0x12, 0xA4, 0x42] {
+                        continue;
+                    }
+                    // Carrier CGNAT pools may use a different public IP than the one hbbs saw,
+                    // so accept any non-STUN source until we have learned the peer endpoint.
+                    if learned && src_addr.ip() != target_addr.ip() {
                         continue;
                     }
                     if src_addr != target_addr {
