@@ -2326,8 +2326,10 @@ fn spawn_birthday_aux_sockets(
                                 }
                                 Err(_) => break,
                                 Ok((n, src_addr)) => {
-                                    // Ignore any stray STUN packets
-                                    if n >= 20 && buf[4..8] == [0x21, 0x12, 0xA4, 0x42] {
+                                    // Ignore stray STUN packets and rendezvous-server packets
+                                    if (n >= 20 && buf[4..8] == [0x21, 0x12, 0xA4, 0x42])
+                                        || (src_addr.port() == 21116 && peer_addr.port() != 21116)
+                                    {
                                         continue;
                                     }
                                     if listen {
@@ -2491,8 +2493,10 @@ pub async fn punch_udp_to(
                     bail!("UDP punch failed, {packets_sent} packets sent: {e}");
                 }
                 Ok((n, src_addr)) => {
-                    // Ignore late STUN replies arriving on the same socket.
-                    if n >= 20 && data[4..8] == [0x21, 0x12, 0xA4, 0x42] {
+                    // Ignore late STUN replies and any rendezvous-server packets arriving on the same socket.
+                    if (n >= 20 && data[4..8] == [0x21, 0x12, 0xA4, 0x42])
+                        || (src_addr.port() == 21116 && peer_addr.port() != 21116)
+                    {
                         continue;
                     }
                     // Carrier CGNAT pools may use a different public IP than the one hbbs saw,
