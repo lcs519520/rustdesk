@@ -3,7 +3,6 @@ RUN apk add --no-cache musl-dev gcc g++ make pkgconfig libsodium-dev libsodium-s
 WORKDIR /src
 COPY . .
 ENV SODIUM_LIB_DIR=/usr/lib
-ENV SODIUM_STATIC=1
 ENV OPENSSL_STATIC=1
 ENV OPENSSL_LIB_DIR=/usr/lib
 ENV OPENSSL_INCLUDE_DIR=/usr/include
