@@ -1,9 +1,12 @@
 FROM rust:alpine AS builder
-RUN apk add --no-cache musl-dev gcc g++ make pkgconfig libsodium-dev libsodium-static file
+RUN apk add --no-cache musl-dev gcc g++ make pkgconfig libsodium-dev libsodium-static openssl-dev openssl-libs-static file
 WORKDIR /src
 COPY . .
 ENV SODIUM_LIB_DIR=/usr/lib
 ENV SODIUM_STATIC=1
+ENV OPENSSL_STATIC=1
+ENV OPENSSL_LIB_DIR=/usr/lib
+ENV OPENSSL_INCLUDE_DIR=/usr/include
 RUN cargo test --bin hbbs -- --nocapture && \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+crt-static" \
     cargo build --release --target x86_64-unknown-linux-musl --bin hbbs --bin hbbr && \
