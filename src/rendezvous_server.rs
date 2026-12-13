@@ -526,16 +526,11 @@ impl RendezvousServer {
                     socket.send(&msg_out, addr).await?
                 }
                 Some(rendezvous_message::Union::TestNatRequest(_)) => {
-                    // Reply to external peers with their mapped UDP port; skip private/hairpin
-                    // LAN addresses so LAN-side clients fall through to STUN for their WAN IP/port.
-                    if !is_private_v4(addr) {
-                        let mut msg_out = RendezvousMessage::new();
-                        msg_out.set_test_nat_response(TestNatResponse {
-                            port: addr.port() as _,
-                            ..Default::default()
-                        });
-                        socket.send(&msg_out, addr).await?;
-                    }
+                    // Intentionally do not reply to UDP TestNatRequest:
+                    // Clients send 2 back-to-back TestNatRequests, and the 2nd TestNatResponse
+                    // stays in the client's UDP socket buffer and gets misread by unconnected
+                    // punch_udp_to() as a dynamic peer address. Clients discover their exact
+                    // external IP+port via STUN (whose late replies are filtered by magic cookie).
                 }
                 Some(rendezvous_message::Union::PunchHoleRequest(_ph)) => {
                     // UDP PunchHoleRequest is intentionally unsupported.
@@ -1422,6 +1417,7 @@ impl RendezvousServer {
     }
 }
 
+#[allow(dead_code)]
 #[inline]
 fn is_private_v4(addr: SocketAddr) -> bool {
     let v4 = match try_into_v4(addr) {
