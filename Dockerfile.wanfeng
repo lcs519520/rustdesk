@@ -1,0 +1,16 @@
+FROM rust:alpine AS builder
+RUN apk add --no-cache musl-dev gcc g++ make pkgconfig libsodium-dev libsodium-static
+WORKDIR /src
+COPY . .
+ENV SODIUM_LIB_DIR=/usr/lib
+ENV SODIUM_STATIC=1
+ENV RUSTFLAGS="-C target-feature=+crt-static"
+RUN cargo test --bin hbbs -- --nocapture && \
+    cargo build --release --bin hbbs --bin hbbr
+
+FROM scratch
+COPY --from=builder /src/target/release/hbbs /usr/bin/hbbs
+COPY --from=builder /src/target/release/hbbr /usr/bin/hbbr
+WORKDIR /root
+ENV HOME=/root
+ENV PATH=/usr/bin:/bin

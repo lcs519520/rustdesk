@@ -1,0 +1,66 @@
+name: Build WanFeng hbbs (UDP + IPv6)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'hbbs-*'
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-docker:
+    name: Build Linux amd64 hbbs/hbbr Docker Image
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build static Docker image (wanfeng-rustdesk-server)
+        run: |
+          docker build -f Dockerfile.wanfeng \
+            -t wanfeng-rustdesk-server:latest \
+            -t ghcr.io/${{ github.repository_owner }}/wanfeng-rustdesk-server:latest \
+            .
+          mkdir -p dist
+          docker save wanfeng-rustdesk-server:latest -o dist/wanfeng-rustdesk-server-amd64.tar
+          # Also extract standalone static hbbs + hbbr binaries
+          cid=$(docker create wanfeng-rustdesk-server:latest /usr/bin/hbbs)
+          docker cp "$cid:/usr/bin/hbbs" dist/hbbs
+          docker cp "$cid:/usr/bin/hbbr" dist/hbbr
+          docker rm "$cid"
+          chmod +x dist/hbbs dist/hbbr
+          tar -czf dist/wanfeng-hbbs-linux-amd64.tar.gz -C dist hbbs hbbr
+          ls -lh dist/
+
+      - name: Smoke test hbbs binary
+        run: |
+          ./dist/hbbs --help | head -n 20
+          grep -aF "WanFeng hbbs UDP/IPv6 hole-punching enabled" ./dist/hbbs >/dev/null && echo "OK: WanFeng UDP/IPv6 patch verified in binary"
+
+      - name: Push image to GHCR (best-effort)
+        continue-on-error: true
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push ghcr.io/${{ github.repository_owner }}/wanfeng-rustdesk-server:latest
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/hbbs-')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: WanFeng hbbs Server (${{ github.ref_name }})
+          body: |
+            强化版 RustDesk 服务端 (`hbbs` + `hbbr`)，基于开源 `rustdesk-server` 补全以下信令能力：
+            - 支持 **UDP 打洞信令转发**（`udp_port`、`is_udp`、安全校验的 UDP `PunchHoleSent`、`TestNatRequest`）
+            - 支持 **IPv6 直连信令转发**（`socket_addr_v6`）
+            - 支持同局域网回流客户端通过 STUN 公网 IPv4 向外网被控端发起 UDP 打洞
+            - 与官方 `rustdesk/rustdesk-server:latest` 目录和挂载路径（`/root`）100% 兼容，密钥与数据库无需改动
+
+            **群晖 NAS 导入方法**：下载 `wanfeng-rustdesk-server-amd64.tar`，在 Container Manager → 映像 → 新增 → 从文件导入即可。
+          files: |
+            dist/wanfeng-rustdesk-server-amd64.tar
+            dist/wanfeng-hbbs-linux-amd64.tar.gz
