@@ -673,12 +673,24 @@ impl RendezvousMediator {
         &self,
         peer_addr: SocketAddr,
         server: ServerPtr,
-        msg_punch: PunchHoleSent,
+        mut msg_punch: PunchHoleSent,
         control_permissions: Option<ControlPermissions>,
     ) -> ResultType<()> {
+        let (socket, addr) = new_direct_udp_for(&self.host).await?;
+        // When no public IPv6 is carried, discover our exact STUN public IPv4 + external UDP port
+        // so hbbs can replace a private hairpin/SNAT address (e.g. 192.168.33.1) for external callers.
+        if msg_punch.socket_addr_v6.is_empty() {
+            if let Some(stun_addr) =
+                crate::common::probe_udp_stun_v4(socket.clone(), Duration::from_millis(160)).await
+            {
+                if is_public_ipv4(&stun_addr) {
+                    log::debug!("Controlled UDP punch STUN public addr: {}", stun_addr);
+                    msg_punch.socket_addr_v6 = AddrMangle::encode(stun_addr).into();
+                }
+            }
+        }
         let mut msg_out = Message::new();
         msg_out.set_punch_hole_sent(msg_punch);
-        let (socket, addr) = new_direct_udp_for(&self.host).await?;
         let data = msg_out.write_to_bytes()?;
         socket.send_to(&data, addr).await?;
         let socket_cloned = socket.clone();

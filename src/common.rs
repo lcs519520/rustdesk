@@ -2234,6 +2234,96 @@ pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
     }))
 }
 
+pub fn parse_stun_mapped_v4(buf: &[u8]) -> Option<SocketAddr> {
+    if buf.len() < 20 {
+        return None;
+    }
+    if buf[0] != 0x01
+        || buf[1] != 0x01
+        || buf[4] != 0x21
+        || buf[5] != 0x12
+        || buf[6] != 0xA4
+        || buf[7] != 0x42
+    {
+        return None;
+    }
+    let msg_len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+    let end = std::cmp::min(buf.len(), 20 + msg_len);
+    let mut offset = 20usize;
+    while offset + 4 <= end {
+        let attr_type = u16::from_be_bytes([buf[offset], buf[offset + 1]]);
+        let attr_len = u16::from_be_bytes([buf[offset + 2], buf[offset + 3]]) as usize;
+        let v = offset + 4;
+        if v + attr_len > end {
+            break;
+        }
+        if attr_type == 0x0020 && attr_len >= 8 && buf[v + 1] == 0x01 {
+            let port = u16::from_be_bytes([buf[v + 2], buf[v + 3]]) ^ 0x2112;
+            let ip = std::net::Ipv4Addr::new(
+                buf[v + 4] ^ 0x21,
+                buf[v + 5] ^ 0x12,
+                buf[v + 6] ^ 0xA4,
+                buf[v + 7] ^ 0x42,
+            );
+            if port > 0 {
+                return Some(SocketAddr::new(std::net::IpAddr::V4(ip), port));
+            }
+        } else if attr_type == 0x0001 && attr_len >= 8 && buf[v + 1] == 0x01 {
+            let port = u16::from_be_bytes([buf[v + 2], buf[v + 3]]);
+            let ip = std::net::Ipv4Addr::new(buf[v + 4], buf[v + 5], buf[v + 6], buf[v + 7]);
+            if port > 0 {
+                return Some(SocketAddr::new(std::net::IpAddr::V4(ip), port));
+            }
+        }
+        offset = v + ((attr_len + 3) & !3);
+    }
+    None
+}
+
+pub async fn probe_udp_stun_v4(socket: Arc<UdpSocket>, max_wait: Duration) -> Option<SocketAddr> {
+    let mut stun_req = [0u8; 20];
+    stun_req[0] = 0x00;
+    stun_req[1] = 0x01; // Binding Request
+    stun_req[4..8].copy_from_slice(&[0x21, 0x12, 0xA4, 0x42]); // Magic Cookie
+    let seed = hbb_common::time_based_rand().to_be_bytes();
+    stun_req[8..12].copy_from_slice(&seed);
+    stun_req[12..20].copy_from_slice(b"WFPEERST");
+    for stun_host in STUNS_V4 {
+        let s = socket.clone();
+        let req = stun_req;
+        tokio::spawn(async move {
+            if let Ok(addrs) = hbb_common::tokio::net::lookup_host(stun_host).await {
+                if let Some(addr) = addrs.into_iter().find(|a| a.is_ipv4()) {
+                    let _ = s.send_to(&req, addr).await;
+                }
+            }
+        });
+    }
+    let deadline = Instant::now() + max_wait;
+    let mut buf = [0u8; 512];
+    loop {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return None;
+        }
+        match hbb_common::tokio::time::timeout(rem, socket.recv_from(&mut buf)).await {
+            Ok(Ok((n, _))) => {
+                if let Some(mapped) = parse_stun_mapped_v4(&buf[..n]) {
+                    return Some(mapped);
+                }
+            }
+            Ok(Err(e))
+                if e.kind() == std::io::ErrorKind::ConnectionReset
+                    || e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.raw_os_error() == Some(10054) =>
+            {
+                continue;
+            }
+            _ => return None,
+        }
+    }
+}
+
 fn next_rand_port(state: &mut u64) -> u16 {
     let mut x = *state;
     if x == 0 {
@@ -2372,7 +2462,7 @@ pub async fn punch_udp_to(
 ) -> ResultType<(Arc<UdpSocket>, Option<bytes::BytesMut>)> {
     let mut retry_interval = Duration::from_millis(15);
     const MAX_INTERVAL: Duration = Duration::from_millis(100);
-    const MAX_TIME: Duration = Duration::from_secs(10);
+    const MAX_TIME: Duration = Duration::from_secs(6);
     const BIRTHDAY_AUX_SOCKETS: usize = 224;
     const BIRTHDAY_SPRAY_PER_ROUND: usize = 320;
     let mut packets_sent = 0usize;
