@@ -338,6 +338,7 @@ impl Client {
             rendezvous_server.clone(),
             servers.clone(),
             contained,
+            true,
         );
         if udp.0.is_none() {
             return fut.await;
@@ -355,6 +356,7 @@ impl Client {
             rendezvous_server,
             servers,
             contained,
+            false,
         );
         connect_futures.push(fut.boxed());
         match select_ok(connect_futures).await {
@@ -374,6 +376,7 @@ impl Client {
         mut rendezvous_server: String,
         servers: Vec<String>,
         contained: bool,
+        allow_relay: bool,
     ) -> ResultType<(
         (
             Stream,
@@ -551,21 +554,27 @@ impl Client {
                             }
                         }
                         signed_id_pk = rr.pk().into();
-                        let fut = Self::create_relay(
-                            &peer,
-                            rr.uuid,
-                            rr.relay_server,
-                            &key,
-                            conn_type,
-                            my_addr.is_ipv4(),
-                        );
-                        connect_futures.push(
-                            async move {
-                                let conn = fut.await?;
-                                Ok((conn, None, if use_ws() { "WebSocket" } else { "Relay" }))
+                        if !allow_relay {
+                            if connect_futures.is_empty() {
+                                bail!("TCP punch branch skipped relay while UDP punch is active");
                             }
-                            .boxed(),
-                        );
+                        } else {
+                            let fut = Self::create_relay(
+                                &peer,
+                                rr.uuid,
+                                rr.relay_server,
+                                &key,
+                                conn_type,
+                                my_addr.is_ipv4(),
+                            );
+                            connect_futures.push(
+                                async move {
+                                    let conn = fut.await?;
+                                    Ok((conn, None, if use_ws() { "WebSocket" } else { "Relay" }))
+                                }
+                                .boxed(),
+                            );
+                        }
                         // Run all connection attempts concurrently, return the first successful one
                         let (conn, kcp, typ) = match select_ok(connect_futures).await {
                             Ok(conn) => (Ok(conn.0 .0), conn.0 .1, conn.0 .2),
@@ -624,6 +633,7 @@ impl Client {
                 udp.0,
                 ipv6.0,
                 punch_type,
+                allow_relay,
             )
             .await?,
             (feedback, rendezvous_server),
@@ -650,6 +660,7 @@ impl Client {
         udp_socket_nat: Option<Arc<UdpSocket>>,
         udp_socket_v6: Option<Arc<UdpSocket>>,
         punch_type: &str,
+        allow_relay: bool,
     ) -> ResultType<(
         Stream,
         bool,
@@ -660,8 +671,8 @@ impl Client {
         let direct_failures = interface.get_lch().read().unwrap().direct_failures;
         let mut connect_timeout = 0;
         const MIN_LOCAL: u64 = 2000;
-        const MIN_REMOTE: u64 = 3500;
-        const MAX_WITH_RELAY: u64 = 4500;
+        const MIN_REMOTE: u64 = 4200;
+        const MAX_WITH_RELAY: u64 = 4800;
         if is_local {
             connect_timeout = MIN_LOCAL;
         } else if relay_server.is_empty() {
@@ -713,6 +724,9 @@ impl Client {
 
         let mut direct = !conn.is_err();
         if interface.is_force_relay() || conn.is_err() {
+            if !allow_relay && !interface.is_force_relay() {
+                bail!("TCP direct failed; deferring relay fallback to primary UDP punch branch");
+            }
             if !relay_server.is_empty() {
                 conn = Self::request_relay(
                     peer_id,

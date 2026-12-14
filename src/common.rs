@@ -2547,6 +2547,16 @@ pub async fn punch_udp_to(
                             rng_seed,
                             cancel_rx.clone(),
                         ));
+                    } else if !learned && total_elapsed >= Duration::from_millis(2100) && birthday_rounds == 2 {
+                        birthday_rounds = 3;
+                        rng_seed = rng_seed.wrapping_add(0x94d0_49bb_1331_11eb);
+                        tokio::spawn(send_birthday_spray(
+                            socket.clone(),
+                            peer_addr.ip(),
+                            BIRTHDAY_SPRAY_PER_ROUND,
+                            rng_seed,
+                            cancel_rx.clone(),
+                        ));
                     }
 
                     retry_interval = std::cmp::min(
