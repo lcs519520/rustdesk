@@ -145,6 +145,7 @@ struct Inner {
     version: String,
     software_url: String,
     mask: Option<Ipv4Network>,
+    same_lan_cidrs: Vec<Ipv4Network>,
     local_ip: String,
     sk: Option<sign::SecretKey>,
 }
@@ -195,6 +196,7 @@ impl RendezvousServer {
             log::info!("software_url: {}, version: {}", software_url, version);
         }
         let mask = get_arg("mask").parse().ok();
+        let same_lan_cidrs = parse_same_lan_cidrs(&std::env::var("SAME_LAN_CIDRS").unwrap_or_default());
         let local_ip = if mask.is_none() {
             "".to_owned()
         } else {
@@ -218,10 +220,12 @@ impl RendezvousServer {
                 software_url,
                 sk,
                 mask,
+                same_lan_cidrs,
                 local_ip,
             }),
         };
         log::info!("mask: {:?}", rs.inner.mask);
+        log::info!("same_lan_cidrs: {:?}", rs.inner.same_lan_cidrs);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
         std::env::set_var("PORT_FOR_API", port.to_string());
         rs.parse_relay_servers(&get_arg("relay-servers"));
@@ -740,19 +744,40 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // punch hole sent from B, tell A that B is ready to be connected
         let addr_a = AddrMangle::decode(&phs.socket_addr);
+        let mut effective_addr = addr;
+        let mut out_v6 = phs.socket_addr_v6;
+        if !out_v6.is_empty() {
+            let decoded = AddrMangle::decode(&out_v6);
+            if decoded.is_ipv4() {
+                if is_udp
+                    && is_private_v4(effective_addr)
+                    && !is_private_v4(decoded)
+                    && decoded.port() > 0
+                {
+                    log::info!(
+                        "UDP punch replaces hairpin {} with peer STUN public addr {}",
+                        effective_addr,
+                        decoded
+                    );
+                    effective_addr = decoded;
+                }
+                // Never leak an IPv4 STUN hint inside PunchHoleResponse.socket_addr_v6
+                out_v6 = Default::default();
+            }
+        }
         log::info!(
             "{} punch hole response to {:?} from {:?}",
             if is_udp { "UDP" } else { "TCP" },
             &addr_a,
-            &addr
+            &effective_addr
         );
         let mut msg_out = RendezvousMessage::new();
         let mut p = PunchHoleResponse {
-            socket_addr: AddrMangle::encode(addr).into(),
+            socket_addr: AddrMangle::encode(effective_addr).into(),
             pk: self.get_pk(&phs.version, phs.id).await,
             relay_server: phs.relay_server.clone(),
             is_udp,
-            socket_addr_v6: phs.socket_addr_v6,
+            socket_addr_v6: out_v6,
             ..Default::default()
         };
         if let Ok(t) = phs.nat_type.enum_value() {
@@ -857,13 +882,15 @@ impl RendezvousServer {
                 ph.nat_type = NatType::SYMMETRIC.into(); // will force relay
             }
             let same_intranet: bool = !ws
-                && (peer_is_lan && is_lan || {
-                    match (peer_addr, addr) {
-                        (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip() == b.ip(),
-                        (SocketAddr::V6(a), SocketAddr::V6(b)) => a.ip() == b.ip(),
-                        _ => false,
-                    }
-                });
+                && ((self.in_same_lan(peer_addr) && self.in_same_lan(addr))
+                    || (peer_is_lan && is_lan)
+                    || {
+                        match (peer_addr, addr) {
+                            (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip() == b.ip(),
+                            (SocketAddr::V6(a), SocketAddr::V6(b)) => a.ip() == b.ip(),
+                            _ => false,
+                        }
+                    });
             let socket_addr = AddrMangle::encode(addr).into();
             if same_intranet {
                 log::debug!(
@@ -1415,6 +1442,33 @@ impl RendezvousServer {
         }
         false
     }
+
+    #[inline]
+    fn in_same_lan(&self, addr: SocketAddr) -> bool {
+        if is_private_v4(addr) || self.is_lan(addr) {
+            return true;
+        }
+        if let SocketAddr::V4(v4) = try_into_v4(addr) {
+            let ip = *v4.ip();
+            return self.inner.same_lan_cidrs.iter().any(|net| net.contains(ip));
+        }
+        false
+    }
+}
+
+fn parse_same_lan_cidrs(raw: &str) -> Vec<Ipv4Network> {
+    raw.split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| {
+            let normalized = if s.contains('/') {
+                s.to_owned()
+            } else {
+                format!("{s}/32")
+            };
+            normalized.parse::<Ipv4Network>().ok()
+        })
+        .collect()
 }
 
 #[allow(dead_code)]
@@ -1652,5 +1706,14 @@ mod tests {
         assert!(is_private_v4("100.64.1.2:1234".parse().unwrap()));
         assert!(!is_private_v4("183.42.212.188:14468".parse().unwrap()));
         assert!(!is_private_v4("183.233.155.147:56203".parse().unwrap()));
+    }
+
+    #[test]
+    fn same_lan_cidrs_parsing() {
+        let cidrs = parse_same_lan_cidrs("183.233.155.147, 183.233.155.0/24 , invalid");
+        assert_eq!(cidrs.len(), 2);
+        assert!(cidrs[0].contains("183.233.155.147".parse().unwrap()));
+        assert!(!cidrs[0].contains("183.233.155.148".parse().unwrap()));
+        assert!(cidrs[1].contains("183.233.155.146".parse().unwrap()));
     }
 }
