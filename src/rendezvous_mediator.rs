@@ -395,6 +395,7 @@ impl RendezvousMediator {
 
     pub async fn start(server: ServerPtr, host: String) -> ResultType<()> {
         log::info!("start rendezvous mediator of {}", host);
+        crate::common::ensure_multi_wan_discovery_started();
         //If the investment agent type is http or https, then tcp forwarding is enabled.
         if (cfg!(debug_assertions) && option_env!("TEST_TCP").is_some())
             || Config::is_proxy()
@@ -573,9 +574,11 @@ impl RendezvousMediator {
         if last.0 == peer_addr && last.1.elapsed().as_millis() < 100 {
             return Ok(());
         }
+        let wf4m_caller = crate::common::decode_wf4m_addrs(&ph.socket_addr_v6);
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
-        // New WanFeng clients carry their STUN public IPv4 endpoint in socket_addr_v6.
-        let stun_v4_hint = if !ph.socket_addr_v6.is_empty()
+        // New WanFeng clients carry their STUN public IPv4 endpoint(s) in socket_addr_v6.
+        let stun_v4_hint = if wf4m_caller.is_none()
+            && !ph.socket_addr_v6.is_empty()
             && peer_addr_v6.is_ipv4()
             && peer_addr_v6.port() > 0
             && is_public_ipv4(&peer_addr_v6)
@@ -587,7 +590,7 @@ impl RendezvousMediator {
         let relay = use_ws() || Config::is_proxy() || ph.force_relay;
         let mut socket_addr_v6 = Default::default();
         let control_permissions = ph.control_permissions.into_option();
-        if peer_addr_v6.port() > 0 && !relay && stun_v4_hint.is_none() {
+        if peer_addr_v6.port() > 0 && !relay && stun_v4_hint.is_none() && wf4m_caller.is_none() {
             socket_addr_v6 = start_ipv6(
                 peer_addr_v6,
                 peer_addr,
@@ -636,7 +639,25 @@ impl RendezvousMediator {
             ..Default::default()
         };
         if ph.udp_port > 0 {
-            if let Some(hint) = stun_v4_hint {
+            let mut extra_peer_addrs: Vec<SocketAddr> = Vec::new();
+            if let Some(wf4m) = wf4m_caller {
+                if !is_public_ipv4(&peer_addr) && !wf4m.is_empty() {
+                    log::info!(
+                        "UDP punch uses peer multi-WAN STUN addr {} instead of hbbs-seen {}",
+                        wf4m[0].ip(),
+                        peer_addr.ip()
+                    );
+                    peer_addr.set_ip(wf4m[0].ip());
+                }
+                for mut a in wf4m {
+                    if a.port() == 0 {
+                        a.set_port(ph.udp_port as u16);
+                    }
+                    if a.ip() != peer_addr.ip() && !extra_peer_addrs.contains(&a) {
+                        extra_peer_addrs.push(a);
+                    }
+                }
+            } else if let Some(hint) = stun_v4_hint {
                 if !is_public_ipv4(&peer_addr) && hint.ip() != peer_addr.ip() {
                     log::info!(
                         "UDP punch uses peer STUN public addr {} instead of hbbs-seen {}",
@@ -644,11 +665,19 @@ impl RendezvousMediator {
                         peer_addr.ip()
                     );
                     peer_addr.set_ip(hint.ip());
+                } else if hint.ip() != peer_addr.ip() {
+                    extra_peer_addrs.push(hint);
                 }
             }
             peer_addr.set_port(ph.udp_port as u16);
-            self.punch_udp_hole(peer_addr, server, msg_punch, control_permissions)
-                .await?;
+            self.punch_udp_hole(
+                peer_addr,
+                extra_peer_addrs,
+                server,
+                msg_punch,
+                control_permissions,
+            )
+            .await?;
             return Ok(());
         }
         log::debug!("Punch tcp hole to {:?}", peer_addr);
@@ -672,21 +701,25 @@ impl RendezvousMediator {
     async fn punch_udp_hole(
         &self,
         peer_addr: SocketAddr,
+        extra_peer_addrs: Vec<SocketAddr>,
         server: ServerPtr,
         mut msg_punch: PunchHoleSent,
         control_permissions: Option<ControlPermissions>,
     ) -> ResultType<()> {
         let (socket, addr) = new_direct_udp_for(&self.host).await?;
-        // When no public IPv6 is carried, discover our exact STUN public IPv4 + external UDP port
-        // so hbbs can replace a private hairpin/SNAT address (e.g. 192.168.33.1) for external callers.
+        // When no public IPv6 is carried, discover all STUN public IPv4 endpoints (including
+        // cached multi-WAN uplinks) so the caller can punch every active WAN IP simultaneously.
         if msg_punch.socket_addr_v6.is_empty() {
-            if let Some(stun_addr) =
-                crate::common::probe_udp_stun_v4(socket.clone(), Duration::from_millis(160)).await
-            {
-                if is_public_ipv4(&stun_addr) {
-                    log::debug!("Controlled UDP punch STUN public addr: {}", stun_addr);
-                    msg_punch.socket_addr_v6 = AddrMangle::encode(stun_addr).into();
-                }
+            let stun_addrs =
+                crate::common::probe_udp_stun_v4_multi(socket.clone(), Duration::from_millis(180))
+                    .await;
+            if !stun_addrs.is_empty() {
+                log::info!(
+                    "Controlled UDP punch STUN public addr(s) ({}): {:?}",
+                    stun_addrs.len(),
+                    stun_addrs
+                );
+                msg_punch.socket_addr_v6 = crate::common::encode_wf4m_addrs(&stun_addrs);
             }
         }
         let mut msg_out = Message::new();
@@ -704,6 +737,7 @@ impl RendezvousMediator {
         udp_nat_listen(
             socket_cloned.clone(),
             peer_addr,
+            extra_peer_addrs,
             peer_addr,
             server,
             control_permissions,
@@ -907,6 +941,7 @@ async fn start_ipv6(
                 udp_nat_listen(
                     socket.clone(),
                     peer_addr_v6,
+                    Vec::new(),
                     peer_addr_v4,
                     server,
                     control_permissions
@@ -922,6 +957,7 @@ async fn start_ipv6(
 async fn udp_nat_listen(
     socket: Arc<tokio::net::UdpSocket>,
     peer_addr: SocketAddr,
+    extra_peer_addrs: Vec<SocketAddr>,
     peer_addr_v4: SocketAddr,
     server: ServerPtr,
     control_permissions: Option<ControlPermissions>,
@@ -930,7 +966,7 @@ async fn udp_nat_listen(
     let socket_cloned = socket.clone();
     let func = async {
         let (socket, res) = if peer_addr.is_ipv4() {
-            crate::punch_udp_to(socket.clone(), peer_addr, true).await?
+            crate::punch_udp_to(socket.clone(), peer_addr, extra_peer_addrs, true).await?
         } else {
             socket.connect(peer_addr).await?;
             let res = crate::punch_udp(socket.clone(), true).await?;

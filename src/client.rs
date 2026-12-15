@@ -475,6 +475,7 @@ impl Client {
             },
             ..Default::default()
         });
+        let mut extra_udp_peers: Vec<SocketAddr> = Vec::new();
         for i in 1..=3 {
             log::info!(
                 "#{} {} punch attempt with {}, id: {}",
@@ -523,7 +524,27 @@ impl Client {
                                 udp.0 = s;
                             }
                             let s = ipv6.0.take();
-                            if !ph.socket_addr_v6.is_empty() && s.is_some() {
+                            if let Some(wf4m) =
+                                crate::common::decode_wf4m_addrs(&ph.socket_addr_v6)
+                            {
+                                if !crate::common::is_public_ipv4_addr(&peer_addr)
+                                    && !wf4m.is_empty()
+                                {
+                                    peer_addr = wf4m[0];
+                                    extra_udp_peers = wf4m.into_iter().skip(1).collect();
+                                } else {
+                                    extra_udp_peers = wf4m
+                                        .into_iter()
+                                        .filter(|a| *a != peer_addr)
+                                        .collect();
+                                }
+                                log::info!(
+                                    "UDP punch received {} multi-WAN candidate(s) for {}: {:?}",
+                                    extra_udp_peers.len(),
+                                    peer,
+                                    extra_udp_peers
+                                );
+                            } else if !ph.socket_addr_v6.is_empty() && s.is_some() {
                                 let addr = AddrMangle::decode(&ph.socket_addr_v6);
                                 if addr.port() > 0 {
                                     if let Some(s) = s {
@@ -549,7 +570,7 @@ impl Client {
                             if addr.port() > 0 {
                                 if s.connect(addr).await.is_ok() {
                                     connect_futures
-                                        .push(udp_nat_connect(s, None, "IPv6", CONNECT_TIMEOUT).boxed());
+                                        .push(udp_nat_connect(s, None, Vec::new(), "IPv6", CONNECT_TIMEOUT).boxed());
                                 }
                             }
                         }
@@ -632,6 +653,7 @@ impl Client {
                 interface,
                 udp.0,
                 ipv6.0,
+                extra_udp_peers,
                 punch_type,
                 allow_relay,
             )
@@ -659,6 +681,7 @@ impl Client {
         interface: impl Interface,
         udp_socket_nat: Option<Arc<UdpSocket>>,
         udp_socket_v6: Option<Arc<UdpSocket>>,
+        extra_udp_peers: Vec<SocketAddr>,
         punch_type: &str,
         allow_relay: bool,
     ) -> ResultType<(
@@ -711,10 +734,21 @@ impl Client {
             .boxed(),
         );
         if let Some(udp_socket_nat) = udp_socket_nat {
-            connect_futures.push(udp_nat_connect(udp_socket_nat, Some(peer), "UDP", connect_timeout).boxed());
+            connect_futures.push(
+                udp_nat_connect(
+                    udp_socket_nat,
+                    Some(peer),
+                    extra_udp_peers,
+                    "UDP",
+                    connect_timeout,
+                )
+                .boxed(),
+            );
         }
         if let Some(udp_socket_v6) = udp_socket_v6 {
-            connect_futures.push(udp_nat_connect(udp_socket_v6, None, "IPv6", connect_timeout).boxed());
+            connect_futures.push(
+                udp_nat_connect(udp_socket_v6, None, Vec::new(), "IPv6", connect_timeout).boxed(),
+            );
         }
         // Run all connection attempts concurrently, return the first successful one
         let (mut conn, kcp, mut typ) = match select_ok(connect_futures).await {
@@ -861,6 +895,7 @@ impl Client {
         let mut uuid = "".to_owned();
         let mut ipv4 = true;
 
+        let mut extra_udp_peers: Vec<SocketAddr> = Vec::new();
         for i in 1..=3 {
             // use different socket due to current hbbs implementation requiring different nat address for each attempt
             let mut socket = connect_tcp(rendezvous_server, CONNECT_TIMEOUT)
@@ -4079,13 +4114,19 @@ fn stun_v4_hint_bytes(udp_nat_port: u16) -> bytes::Bytes {
     if udp_nat_port == 0 {
         return Default::default();
     }
+    let mut candidates: Vec<SocketAddr> = Vec::new();
     if let Some((ip, port)) = *STUN_PUBLIC_V4.lock().unwrap() {
         if port == udp_nat_port {
-            let addr = SocketAddr::new(std::net::IpAddr::V4(ip), port);
-            return AddrMangle::encode(addr).into();
+            candidates.push(SocketAddr::new(std::net::IpAddr::V4(ip), port));
         }
     }
-    Default::default()
+    for cached_ip in crate::common::get_cached_multi_wan_ipv4s() {
+        let addr = SocketAddr::new(std::net::IpAddr::V4(cached_ip), udp_nat_port);
+        if !candidates.iter().any(|a| a.ip() == addr.ip()) {
+            candidates.push(addr);
+        }
+    }
+    crate::common::encode_wf4m_addrs(&candidates)
 }
 
 fn parse_stun_mapped_addr(buf: &[u8]) -> Option<(std::net::Ipv4Addr, u16)> {
@@ -4178,6 +4219,7 @@ async fn test_udp_uat(
     udp_port: Arc<Mutex<u16>>,
     mut stop_udp_rx: oneshot::Receiver<()>,
 ) -> ResultType<()> {
+    crate::common::ensure_multi_wan_discovery_started();
     // Query domestic + global STUN servers directly from `udp_socket` so the
     // returned external port is guaranteed to be the exact NAT mapping of this socket.
     let stun_socket = udp_socket.clone();
@@ -4254,6 +4296,7 @@ async fn test_udp_uat(
                 match res {
                     Ok(n) => {
                         if let Some((ip, port)) = parse_stun_mapped_addr(&buf[0..n]) {
+                            crate::common::record_multi_wan_ipv4(ip);
                             *STUN_PUBLIC_V4.lock().unwrap() = Some((ip, port));
                             *udp_port.lock().unwrap() = port;
                             log::debug!("UDP NAT test got exact socket port {} via STUN", port);
@@ -4295,12 +4338,13 @@ async fn test_udp_uat(
 async fn udp_nat_connect(
     socket: Arc<UdpSocket>,
     peer_addr: Option<SocketAddr>,
+    extra_peers: Vec<SocketAddr>,
     typ: &'static str,
     ms_timeout: u64,
 ) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
     let punch_fut = async {
         if let Some(addr) = peer_addr {
-            crate::punch_udp_to(socket.clone(), addr, false).await
+            crate::punch_udp_to(socket.clone(), addr, extra_peers, false).await
         } else {
             crate::punch_udp(socket.clone(), false)
                 .await

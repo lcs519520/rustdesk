@@ -2070,12 +2070,28 @@ async fn stun_ipv4_test(stun_server: &str) -> ResultType<(SocketAddr, String)> {
     })
 }
 
-pub static STUNS_V4: [&str; 5] = [
+pub static STUNS_V4: [&str; 6] = [
+    "stun.douyucdn.cn:18000",
+    "stun.hitv.com:3478",
     "stun.chat.bilibili.com:3478",
     "stun.miwifi.com:3478",
+    "turn.cloudflare.com:3478",
+    "stun.cloudflare.com:3478",
+];
+
+pub static STUNS_V4_MULTI: [&str; 12] = [
+    "stun.douyucdn.cn:18000",
+    "stun.hitv.com:3478",
+    "stun.chat.bilibili.com:3478",
+    "stun.miwifi.com:3478",
+    "turn.cloudflare.com:3478",
     "stun.cloudflare.com:3478",
     "stun.nextcloud.com:3478",
+    "stun.voip.blackberry.com:3478",
+    "stun.sipnet.net:3478",
+    "stun.freeswitch.org:3478",
     "stun.l.google.com:19302",
+    "stun1.l.google.com:19302",
 ];
 
 static STUNS_V6: [&str; 3] = [
@@ -2280,14 +2296,225 @@ pub fn parse_stun_mapped_v4(buf: &[u8]) -> Option<SocketAddr> {
     None
 }
 
-pub async fn probe_udp_stun_v4(socket: Arc<UdpSocket>, max_wait: Duration) -> Option<SocketAddr> {
+const WF4M_MAGIC: &[u8; 4] = b"WF4M";
+const MAX_MULTI_WAN_CANDIDATES: usize = 24;
+const MULTI_WAN_CACHE_TTL_SECS: u64 = 900;
+
+lazy_static::lazy_static! {
+    static ref MULTI_WAN_IPV4_CACHE: Mutex<Vec<(std::net::Ipv4Addr, Instant)>> =
+        Mutex::new(Vec::new());
+}
+static MULTI_WAN_DISCOVERY_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_public_ipv4_ip(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || (o[0] == 100 && (o[1] & 0xC0) == 64))
+}
+
+pub fn is_public_ipv4_addr(addr: &SocketAddr) -> bool {
+    match addr.ip() {
+        std::net::IpAddr::V4(ip) => is_public_ipv4_ip(ip),
+        _ => false,
+    }
+}
+
+pub fn record_multi_wan_ipv4(ip: std::net::Ipv4Addr) {
+    if !is_public_ipv4_ip(ip) {
+        return;
+    }
+    let now = Instant::now();
+    let mut cache = MULTI_WAN_IPV4_CACHE.lock().unwrap();
+    cache.retain(|(_, ts)| ts.elapsed().as_secs() < MULTI_WAN_CACHE_TTL_SECS);
+    if let Some(entry) = cache.iter_mut().find(|(existing, _)| *existing == ip) {
+        entry.1 = now;
+    } else if cache.len() < MAX_MULTI_WAN_CANDIDATES {
+        cache.push((ip, now));
+    }
+}
+
+pub fn get_cached_multi_wan_ipv4s() -> Vec<std::net::Ipv4Addr> {
+    let mut cache = MULTI_WAN_IPV4_CACHE.lock().unwrap();
+    cache.retain(|(_, ts)| ts.elapsed().as_secs() < MULTI_WAN_CACHE_TTL_SECS);
+    cache.iter().map(|(ip, _)| *ip).collect()
+}
+
+pub fn encode_wf4m_addrs(addrs: &[SocketAddr]) -> bytes::Bytes {
+    let mut list: Vec<std::net::SocketAddrV4> = Vec::new();
+    for addr in addrs {
+        if let SocketAddr::V4(v4) = addr {
+            if v4.port() > 0 && is_public_ipv4_ip(*v4.ip()) && !list.contains(v4) {
+                list.push(*v4);
+                if list.len() >= MAX_MULTI_WAN_CANDIDATES {
+                    break;
+                }
+            }
+        }
+    }
+    if list.is_empty() {
+        return Default::default();
+    }
+    // Length is max(17, 5 + 6*N): 17, 17, 23, 29, ... (always > 16 and never 18) so hbbs/legacy
+    // AddrMangle::decode returns [::]:0 (IPv6 port 0) and forwards every candidate IPv4 verbatim.
+    let raw_len = 5 + list.len() * 6;
+    let out_len = std::cmp::max(17, raw_len);
+    let mut buf = Vec::with_capacity(out_len);
+    buf.extend_from_slice(WF4M_MAGIC);
+    buf.push(list.len() as u8);
+    for v4 in list {
+        buf.extend_from_slice(&v4.ip().octets());
+        buf.extend_from_slice(&v4.port().to_be_bytes());
+    }
+    while buf.len() < out_len {
+        buf.push(0);
+    }
+    buf.into()
+}
+
+pub fn decode_wf4m_addrs(bytes: &[u8]) -> Option<Vec<SocketAddr>> {
+    if bytes.len() < 17 || &bytes[0..4] != WF4M_MAGIC {
+        return None;
+    }
+    let count = bytes[4] as usize;
+    if count == 0 || count > MAX_MULTI_WAN_CANDIDATES || bytes.len() < 5 + count * 6 {
+        return None;
+    }
+    let mut res = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = 5 + i * 6;
+        let ip = std::net::Ipv4Addr::new(
+            bytes[off],
+            bytes[off + 1],
+            bytes[off + 2],
+            bytes[off + 3],
+        );
+        let port = u16::from_be_bytes([bytes[off + 4], bytes[off + 5]]);
+        if port > 0 && is_public_ipv4_ip(ip) {
+            let addr = SocketAddr::new(std::net::IpAddr::V4(ip), port);
+            if !res.contains(&addr) {
+                res.push(addr);
+            }
+        }
+    }
+    if res.is_empty() {
+        None
+    } else {
+        Some(res)
+    }
+}
+
+fn build_stun_binding_req(tag: &[u8; 8]) -> [u8; 20] {
     let mut stun_req = [0u8; 20];
     stun_req[0] = 0x00;
     stun_req[1] = 0x01; // Binding Request
     stun_req[4..8].copy_from_slice(&[0x21, 0x12, 0xA4, 0x42]); // Magic Cookie
     let seed = hbb_common::time_based_rand().to_be_bytes();
     stun_req[8..12].copy_from_slice(&seed);
-    stun_req[12..20].copy_from_slice(b"WFPEERST");
+    stun_req[12..20].copy_from_slice(tag);
+    stun_req
+}
+
+async fn run_multi_wan_stun_sweep() {
+    let mut resolved_targets: Vec<SocketAddr> = Vec::new();
+    let mut dns_tasks = Vec::new();
+    for &stun_host in &STUNS_V4_MULTI {
+        dns_tasks.push(tokio::spawn(async move {
+            if let Ok(Ok(addrs)) = hbb_common::tokio::time::timeout(
+                Duration::from_millis(800),
+                hbb_common::tokio::net::lookup_host(stun_host),
+            )
+            .await
+            {
+                return addrs.into_iter().find(|a| a.is_ipv4());
+            }
+            None
+        }));
+    }
+    for t in dns_tasks {
+        if let Ok(Some(addr)) = t.await {
+            if !resolved_targets.contains(&addr) {
+                resolved_targets.push(addr);
+            }
+        }
+    }
+    if resolved_targets.is_empty() {
+        return;
+    }
+    // Probe 3 rounds across all resolved STUN targets with independent ephemeral sockets
+    // so multi-WAN load balancers distribute probes across all active WAN uplinks.
+    for round in 0..3u8 {
+        let mut probe_tasks = Vec::new();
+        for &target in &resolved_targets {
+            probe_tasks.push(tokio::spawn(async move {
+                let sock = match UdpSocket::bind("0.0.0.0:0").await {
+                    Ok(s) => s,
+                    Err(_) => return None,
+                };
+                let req = build_stun_binding_req(b"WFMWDISC");
+                let _ = sock.send_to(&req, target).await;
+                let mut buf = [0u8; 256];
+                if let Ok(Ok((n, _))) =
+                    hbb_common::tokio::time::timeout(Duration::from_millis(650), sock.recv_from(&mut buf))
+                        .await
+                {
+                    if let Some(SocketAddr::V4(v4)) = parse_stun_mapped_v4(&buf[..n]) {
+                        return Some(*v4.ip());
+                    }
+                }
+                None
+            }));
+        }
+        for t in probe_tasks {
+            if let Ok(Some(ip)) = t.await {
+                record_multi_wan_ipv4(ip);
+            }
+        }
+        if round < 2 {
+            hbb_common::sleep(0.08).await;
+        }
+    }
+    let cached = get_cached_multi_wan_ipv4s();
+    if !cached.is_empty() {
+        log::info!(
+            "Multi-WAN STUN discovery cached {} public IPv4(s): {:?}",
+            cached.len(),
+            cached
+        );
+    }
+}
+
+pub fn ensure_multi_wan_discovery_started() {
+    if MULTI_WAN_DISCOVERY_STARTED
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    tokio::spawn(async move {
+        hbb_common::sleep(1.5).await;
+        loop {
+            run_multi_wan_stun_sweep().await;
+            hbb_common::sleep(180.0).await;
+        }
+    });
+}
+
+pub async fn probe_udp_stun_v4_multi(
+    socket: Arc<UdpSocket>,
+    max_wait: Duration,
+) -> Vec<SocketAddr> {
+    let stun_req = build_stun_binding_req(b"WFPEERST");
     for stun_host in STUNS_V4 {
         let s = socket.clone();
         let req = stun_req;
@@ -2300,16 +2527,35 @@ pub async fn probe_udp_stun_v4(socket: Arc<UdpSocket>, max_wait: Duration) -> Op
         });
     }
     let deadline = Instant::now() + max_wait;
+    let mut first_reply_at: Option<Instant> = None;
+    let mut found: Vec<SocketAddr> = Vec::new();
     let mut buf = [0u8; 512];
     loop {
-        let rem = deadline.saturating_duration_since(Instant::now());
+        let now = Instant::now();
+        let mut rem = deadline.saturating_duration_since(now);
+        if let Some(first_at) = first_reply_at {
+            if found.len() >= 3 {
+                let extra_rem = Duration::from_millis(70).saturating_sub(first_at.elapsed());
+                rem = std::cmp::min(rem, extra_rem);
+            }
+        }
         if rem.is_zero() {
-            return None;
+            break;
         }
         match hbb_common::tokio::time::timeout(rem, socket.recv_from(&mut buf)).await {
             Ok(Ok((n, _))) => {
                 if let Some(mapped) = parse_stun_mapped_v4(&buf[..n]) {
-                    return Some(mapped);
+                    if let SocketAddr::V4(v4) = mapped {
+                        if is_public_ipv4_ip(*v4.ip()) {
+                            record_multi_wan_ipv4(*v4.ip());
+                            if first_reply_at.is_none() {
+                                first_reply_at = Some(Instant::now());
+                            }
+                            if !found.iter().any(|a| a.ip() == mapped.ip()) {
+                                found.push(mapped);
+                            }
+                        }
+                    }
                 }
             }
             Ok(Err(e))
@@ -2319,9 +2565,33 @@ pub async fn probe_udp_stun_v4(socket: Arc<UdpSocket>, max_wait: Duration) -> Op
             {
                 continue;
             }
-            _ => return None,
+            _ => break,
         }
     }
+    let primary_port = found
+        .first()
+        .map(|a| a.port())
+        .or_else(|| socket.local_addr().ok().map(|a| a.port()))
+        .unwrap_or(0);
+    if primary_port > 0 {
+        for cached_ip in get_cached_multi_wan_ipv4s() {
+            let ip_addr = std::net::IpAddr::V4(cached_ip);
+            if !found.iter().any(|a| a.ip() == ip_addr) {
+                found.push(SocketAddr::new(ip_addr, primary_port));
+                if found.len() >= MAX_MULTI_WAN_CANDIDATES {
+                    break;
+                }
+            }
+        }
+    }
+    found
+}
+
+pub async fn probe_udp_stun_v4(socket: Arc<UdpSocket>, max_wait: Duration) -> Option<SocketAddr> {
+    probe_udp_stun_v4_multi(socket, max_wait)
+        .await
+        .into_iter()
+        .next()
 }
 
 fn next_rand_port(state: &mut u64) -> u16 {
@@ -2336,9 +2606,9 @@ fn next_rand_port(state: &mut u64) -> u16 {
     1025 + ((x % 64500) as u16)
 }
 
-async fn send_udp_port_spray(sock: &UdpSocket, base: SocketAddr) {
+async fn send_udp_port_spray_range(sock: &UdpSocket, base: SocketAddr, radius: u16) {
     let base_port = base.port();
-    for delta in 1u16..=16u16 {
+    for delta in 1u16..=radius {
         let p_up = base_port.wrapping_add(delta);
         if p_up > 0 {
             let mut a = base;
@@ -2356,16 +2626,20 @@ async fn send_udp_port_spray(sock: &UdpSocket, base: SocketAddr) {
 
 async fn send_birthday_spray(
     sock: Arc<UdpSocket>,
-    peer_ip: std::net::IpAddr,
+    peer_ips: Vec<std::net::IpAddr>,
     count: usize,
     mut rng_state: u64,
     mut cancel_rx: tokio::sync::watch::Receiver<bool>,
 ) {
+    if peer_ips.is_empty() {
+        return;
+    }
     for i in 0..count {
         if *cancel_rx.borrow() {
             return;
         }
         let port = next_rand_port(&mut rng_state);
+        let peer_ip = peer_ips[i % peer_ips.len()];
         sock.send_to(&[], SocketAddr::new(peer_ip, port)).await.ok();
         // Pace in small batches so router conntrack queues never overflow
         if (i + 1) % 20 == 0 {
@@ -2378,18 +2652,22 @@ async fn send_birthday_spray(
 }
 
 fn spawn_birthday_aux_sockets(
-    peer_addr: SocketAddr,
+    targets: Vec<SocketAddr>,
     listen: bool,
     count: usize,
     win_tx: tokio::sync::mpsc::UnboundedSender<(Arc<UdpSocket>, SocketAddr, Option<bytes::BytesMut>)>,
     cancel_rx: tokio::sync::watch::Receiver<bool>,
 ) {
+    if targets.is_empty() {
+        return;
+    }
     tokio::spawn(async move {
         let mut cancel_outer = cancel_rx.clone();
         for i in 0..count {
             if *cancel_outer.borrow() {
                 return;
             }
+            let peer_addr = targets[i % targets.len()];
             if let Ok(raw_sock) = UdpSocket::bind("0.0.0.0:0").await {
                 let aux = Arc::new(raw_sock);
                 aux.send_to(&[], peer_addr).await.ok();
@@ -2458,6 +2736,7 @@ fn spawn_birthday_aux_sockets(
 pub async fn punch_udp_to(
     socket: Arc<UdpSocket>,
     peer_addr: SocketAddr,
+    extra_peers: Vec<SocketAddr>,
     listen: bool,
 ) -> ResultType<(Arc<UdpSocket>, Option<bytes::BytesMut>)> {
     let mut retry_interval = Duration::from_millis(15);
@@ -2468,6 +2747,27 @@ pub async fn punch_udp_to(
     let mut packets_sent = 0usize;
     let mut target_addr = peer_addr;
     let mut learned = false;
+
+    let mut all_targets: Vec<SocketAddr> = Vec::with_capacity(1 + extra_peers.len());
+    all_targets.push(peer_addr);
+    for a in extra_peers {
+        if a.port() > 0 && !all_targets.contains(&a) {
+            all_targets.push(a);
+        }
+    }
+    let mut all_ips: Vec<std::net::IpAddr> = Vec::with_capacity(all_targets.len());
+    for t in &all_targets {
+        if !all_ips.contains(&t.ip()) {
+            all_ips.push(t.ip());
+        }
+    }
+    if all_targets.len() > 1 {
+        log::info!(
+            "UDP punch targeting {} multi-WAN endpoints: {:?}",
+            all_targets.len(),
+            all_targets
+        );
+    }
 
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     let (win_tx, mut win_rx) =
@@ -2480,15 +2780,20 @@ pub async fn punch_udp_to(
         ^ ((peer_addr.port() as u64) << 17)
         ^ if listen { 0x517c_c1b7_2722_0a95 } else { 0xa5a5_5a5a_f00d_cafe };
 
-    // Phase 1: Initial burst to target_addr plus +-16 nearby ports
+    // Phase 1: Initial burst to all candidate WAN endpoints plus nearby port spray
     for i in 0..3 {
         if i > 0 {
             hbb_common::sleep(0.01).await;
         }
-        socket.send_to(&[], target_addr).await.ok();
-        packets_sent += 1;
+        for &t in &all_targets {
+            socket.send_to(&[], t).await.ok();
+            packets_sent += 1;
+        }
     }
-    send_udp_port_spray(&socket, peer_addr).await;
+    send_udp_port_spray_range(&socket, peer_addr, 16).await;
+    for &extra in all_targets.iter().skip(1).take(12) {
+        send_udp_port_spray_range(&socket, extra, 3).await;
+    }
 
     let mut last_send_time = Instant::now();
     let tm = Instant::now();
@@ -2507,22 +2812,30 @@ pub async fn punch_udp_to(
                 let elapsed = last_send_time.elapsed();
 
                 if elapsed >= retry_interval {
-                    socket.send_to(&[], target_addr).await.ok();
-                    packets_sent += 1;
+                    if learned {
+                        socket.send_to(&[], target_addr).await.ok();
+                        packets_sent += 1;
+                    } else {
+                        for &t in &all_targets {
+                            socket.send_to(&[], t).await.ok();
+                            packets_sent += 1;
+                        }
+                    }
 
                     // Phase 2: Birthday Paradox NAT3 <-> NAT4 traversal after 250ms
                     if !learned && total_elapsed >= Duration::from_millis(250) && birthday_rounds == 0 {
                         birthday_rounds = 1;
                         log::info!(
-                            "UDP punch entering Birthday Paradox NAT4 mode (peer={}, aux={}, spray={})",
+                            "UDP punch entering Birthday Paradox NAT4 mode (peer={}, targets={}, aux={}, spray={})",
                             peer_addr,
+                            all_targets.len(),
                             BIRTHDAY_AUX_SOCKETS,
                             BIRTHDAY_SPRAY_PER_ROUND
                         );
                         if !aux_spawned {
                             aux_spawned = true;
                             spawn_birthday_aux_sockets(
-                                peer_addr,
+                                all_targets.clone(),
                                 listen,
                                 BIRTHDAY_AUX_SOCKETS,
                                 win_tx.clone(),
@@ -2532,7 +2845,7 @@ pub async fn punch_udp_to(
                         rng_seed = rng_seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
                         tokio::spawn(send_birthday_spray(
                             socket.clone(),
-                            peer_addr.ip(),
+                            all_ips.clone(),
                             BIRTHDAY_SPRAY_PER_ROUND,
                             rng_seed,
                             cancel_rx.clone(),
@@ -2542,7 +2855,7 @@ pub async fn punch_udp_to(
                         rng_seed = rng_seed.wrapping_add(0xbf58_476d_1ce4_e5b9);
                         tokio::spawn(send_birthday_spray(
                             socket.clone(),
-                            peer_addr.ip(),
+                            all_ips.clone(),
                             BIRTHDAY_SPRAY_PER_ROUND,
                             rng_seed,
                             cancel_rx.clone(),
@@ -2552,7 +2865,7 @@ pub async fn punch_udp_to(
                         rng_seed = rng_seed.wrapping_add(0x94d0_49bb_1331_11eb);
                         tokio::spawn(send_birthday_spray(
                             socket.clone(),
-                            peer_addr.ip(),
+                            all_ips.clone(),
                             BIRTHDAY_SPRAY_PER_ROUND,
                             rng_seed,
                             cancel_rx.clone(),
