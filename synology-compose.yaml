@@ -1,0 +1,43 @@
+services:
+  hbbs:
+    image: wanfeng-rustdesk-server:latest
+    container_name: rustdesk-hbbs
+    command: hbbs -k _
+    environment:
+      # 与 NAS 同主爱快局域网的出口 IP（自动走 2.8ms 内网加密直连）
+      SAME_LAN_CIDRS: "183.233.155.146,183.233.155.147"
+      # 浏览器远控桌面地址（对应下方 wanfeng-web 容器端口）
+      WEB_REMOTE_URL: "http://183.233.155.146:3000"
+    volumes:
+      - ./data:/root
+    network_mode: host
+    depends_on:
+      - hbbr
+    restart: unless-stopped
+
+  hbbr:
+    image: wanfeng-rustdesk-server:latest
+    container_name: rustdesk-hbbr
+    command: hbbr -k _
+    volumes:
+      - ./data:/root
+    network_mode: host
+    restart: unless-stopped
+
+  wanfeng-web:
+    # 群晖浏览器远程控制容器：任意浏览器访问 http://183.233.155.146:3000 或通过 http://183.233.155.146:21118/ 控制台一键进入
+    image: lscr.io/linuxserver/rustdesk:latest
+    container_name: wanfeng-web
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+      - CUSTOM_USER=wanfeng
+      - PASSWORD=wanfeng2026
+    volumes:
+      - ./web-config:/config
+    ports:
+      - "3000:3000"
+      - "3001:3001"
+    shm_size: "1gb"
+    restart: unless-stopped

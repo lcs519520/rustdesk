@@ -180,4 +180,26 @@ impl PeerMap {
     pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
         self.map.read().await.contains_key(id)
     }
+
+    pub(crate) async fn list_online_peers(&self, reg_timeout_ms: i64) -> Vec<(String, String)> {
+        let entries: Vec<(String, LockPeer)> = {
+            let r = self.map.read().await;
+            r.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        let mut online = Vec::new();
+        for (id, peer) in entries {
+            let p = peer.read().await;
+            let elapsed = p.last_reg_time.elapsed().as_millis() as i64;
+            if elapsed < reg_timeout_ms {
+                let ip = if !p.info.ip.is_empty() {
+                    p.info.ip.clone()
+                } else {
+                    p.socket_addr.ip().to_string()
+                };
+                online.push((id, ip));
+            }
+        }
+        online.sort_by(|a, b| a.0.cmp(&b.0));
+        online
+    }
 }

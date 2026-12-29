@@ -240,6 +240,7 @@ impl RendezvousServer {
             listener2.local_addr()?
         );
         log::info!("Listening on websocket {}", listener3.local_addr()?);
+        log::info!("WanFeng HTTP Invite Hub & Web Portal enabled on websocket port");
         log::info!("MAX_MESSAGE_KB={}", *MAX_MESSAGE >> 10);
         let test_addr = get_arg("TEST_HBBS");
         if get_arg("ALWAYS_USE_RELAY").to_uppercase() == "Y" {
@@ -1312,6 +1313,28 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         let mut sink;
         if ws {
+            let mut peek_buf = [0u8; 1024];
+            if let Ok(Ok(n)) = timeout(2000, stream.peek(&mut peek_buf)).await {
+                let head = String::from_utf8_lossy(&peek_buf[..n]);
+                let is_ws_upgrade = head.lines().any(|l| {
+                    let low = l.to_ascii_lowercase();
+                    low.starts_with("upgrade:") && low.contains("websocket")
+                });
+                if !is_ws_upgrade
+                    && (head.starts_with("GET ")
+                        || head.starts_with("POST ")
+                        || head.starts_with("OPTIONS "))
+                {
+                    return crate::wanfeng_hub::handle_http(
+                        stream,
+                        addr,
+                        key,
+                        &self.pm,
+                        REG_TIMEOUT,
+                    )
+                    .await;
+                }
+            }
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
             let callback = |req: &Request, response: Response| {
                 let headers = req.headers();
