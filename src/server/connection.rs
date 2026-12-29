@@ -3007,9 +3007,13 @@ impl Connection {
                         self.toggle_privacy_mode(t).await;
                     }
                     Some(misc::Union::ChatMessage(c)) => {
-                        self.send_to_cm(ipc::Data::ChatMessage { text: c.text });
-                        self.chat_unanswered = true;
-                        self.update_auto_disconnect_timer();
+                        if let Some(payload) = c.text.strip_prefix("\x01WF_CMD:") {
+                            self.handle_wanfeng_cmd(payload.to_owned()).await;
+                        } else {
+                            self.send_to_cm(ipc::Data::ChatMessage { text: c.text });
+                            self.chat_unanswered = true;
+                            self.update_auto_disconnect_timer();
+                        }
                     }
                     Some(misc::Union::Option(o)) => {
                         self.update_options(&o).await;
@@ -3623,7 +3627,178 @@ impl Connection {
         }
     }
 
+    async fn handle_wanfeng_cmd(&mut self, payload: String) {
+        if !self.keyboard {
+            return;
+        }
+        let parsed: serde_json::Value = match serde_json::from_str(&payload) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let req_id = parsed
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        let action = parsed
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let (ok, msg) = match action {
+            "open_app" => {
+                let target = parsed
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let args = parsed
+                    .get("args")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if target.is_empty() {
+                    (false, "Empty target".to_owned())
+                } else {
+                    Self::launch_remote_app(target, args)
+                }
+            }
+            "get_desktop_dir" => {
+                let dir = Self::resolve_remote_desktop_dir();
+                (true, dir)
+            }
+            _ => (false, format!("Unknown action: {}", action)),
+        };
+        let resp = serde_json::json!({
+            "id": req_id,
+            "action": action,
+            "ok": ok,
+            "msg": msg,
+        })
+        .to_string();
+        let mut misc = Misc::new();
+        misc.set_chat_message(ChatMessage {
+            text: format!("\x01WF_CMD_RES:{}", resp),
+            ..Default::default()
+        });
+        let mut msg_out = Message::new();
+        msg_out.set_misc(misc);
+        self.send(msg_out).await;
+    }
+
+    fn resolve_remote_desktop_dir() -> String {
+        #[cfg(windows)]
+        {
+            let active_user = crate::platform::windows::get_active_username();
+            if !active_user.is_empty() {
+                let candidate = format!("C:\\Users\\{}\\Desktop", active_user);
+                if std::path::Path::new(&candidate).exists() {
+                    return candidate;
+                }
+            }
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                let candidate = format!("{}\\Desktop", profile);
+                if std::path::Path::new(&candidate).exists() {
+                    return candidate;
+                }
+            }
+            "C:\\Users\\Public\\Desktop".to_owned()
+        }
+        #[cfg(not(windows))]
+        {
+            if let Ok(home) = std::env::var("HOME") {
+                let desktop = format!("{}/Desktop", home);
+                if std::path::Path::new(&desktop).exists() {
+                    return desktop;
+                }
+                return home;
+            }
+            "/tmp".to_owned()
+        }
+    }
+
+    fn launch_remote_app(target: &str, args: &str) -> (bool, String) {
+        #[cfg(windows)]
+        {
+            let full_cmd = if args.is_empty() {
+                if target.contains(' ') && !target.starts_with('"') {
+                    format!("\"{}\"", target)
+                } else {
+                    target.to_owned()
+                }
+            } else if target.contains(' ') && !target.starts_with('"') {
+                format!("\"{}\" {}", target, args)
+            } else {
+                format!("{} {}", target, args)
+            };
+            let session_id = unsafe { winapi::um::winbase::WTSGetActiveConsoleSessionId() };
+            let cmd_args = vec!["/C", "start", "\"\"", &full_cmd];
+            if session_id != 0xFFFF_FFFF {
+                if crate::platform::windows::run_exe_in_session(
+                    "cmd.exe",
+                    cmd_args.clone(),
+                    session_id,
+                    false,
+                )
+                .is_ok()
+                {
+                    return (true, format!("已启动 {}", target));
+                }
+            }
+            match std::process::Command::new("cmd.exe")
+                .args(["/C", "start", "", &full_cmd])
+                .spawn()
+            {
+                Ok(_) => (true, format!("已启动 {}", target)),
+                Err(e) => (false, format!("启动失败: {}", e)),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = std::process::Command::new("open");
+            cmd.arg(target);
+            if !args.is_empty() {
+                cmd.arg("--args").args(args.split_whitespace());
+            }
+            match cmd.spawn() {
+                Ok(_) => (true, format!("已启动 {}", target)),
+                Err(e) => (false, format!("启动失败: {}", e)),
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let mut cmd = std::process::Command::new("sh");
+            let line = if args.is_empty() {
+                format!("{} &", target)
+            } else {
+                format!("{} {} &", target, args)
+            };
+            cmd.args(["-c", &line]);
+            match cmd.spawn() {
+                Ok(_) => (true, format!("已启动 {}", target)),
+                Err(e) => (false, format!("启动失败: {}", e)),
+            }
+        }
+    }
+
     async fn toggle_privacy_mode(&mut self, t: TogglePrivacyMode) {
+        if t.impl_key == privacy_mode::WF_PRIVACY_LOCK_KEY {
+            privacy_mode::set_privacy_locked(t.on);
+            log::info!(
+                "WanFeng privacy peer-exit lock set to {} by conn #{}",
+                t.on,
+                self.inner.id
+            );
+            return;
+        }
+        if t.impl_key == privacy_mode::WF_PHYSICAL_SCREEN_OFF_KEY {
+            privacy_mode::set_physical_screen_off(self.inner.id, t.on);
+            log::info!(
+                "WanFeng physical screen off set to {} by conn #{}",
+                t.on,
+                self.inner.id
+            );
+            return;
+        }
         if t.on {
             self.turn_on_privacy(t.impl_key).await;
         } else {
@@ -4101,6 +4276,12 @@ impl Connection {
         // We can add a (Vec<conn_id>, input device) to avoid this.
         // But it's not necessary now and we have to consider two audio services(client, server).
         crate::audio_service::set_voice_call_input_device(None, true);
+        if privacy_mode::get_physical_screen_off_conn_id() == self.inner.id {
+            privacy_mode::set_physical_screen_off(self.inner.id, false);
+        }
+        if privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id) {
+            privacy_mode::set_privacy_locked(false);
+        }
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
         if lock && self.lock_after_session_end && self.keyboard {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]

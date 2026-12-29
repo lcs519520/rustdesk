@@ -8,6 +8,7 @@ import 'package:qr_code_scanner/qr_code_scanner.dart';
 import 'package:zxing2/qrcode.dart';
 
 import '../../common.dart';
+import '../../common/widgets/wanfeng_qr_connect.dart';
 import '../../models/platform_model.dart';
 import '../widgets/dialog.dart';
 
@@ -71,7 +72,16 @@ class _ScanPageState extends State<ScanPage> {
     });
     scanSubscription = controller.scannedDataStream.listen((scanData) {
       if (scanData.code != null) {
-        showServerSettingFromQr(scanData.code!);
+        final code = scanData.code!;
+        final wfTarget = parseWanFengQrPayload(code);
+        if (wfTarget != null) {
+          controller.pauseCamera();
+          Navigator.of(context).pop();
+          connect(context, wfTarget.id,
+              password: wfTarget.password.isEmpty ? null : wfTarget.password);
+          return;
+        }
+        showServerSettingFromQr(code);
       }
     });
   }
@@ -97,6 +107,13 @@ class _ScanPageState extends State<ScanPage> {
 
         var reader = QRCodeReader();
         var result = reader.decode(bitmap);
+        final wfTarget = parseWanFengQrPayload(result.text);
+        if (wfTarget != null) {
+          Navigator.of(context).pop();
+          connect(context, wfTarget.id,
+              password: wfTarget.password.isEmpty ? null : wfTarget.password);
+          return;
+        }
         if (result.text.startsWith(bind.mainUriPrefixSync())) {
           handleUriLink(uriString: result.text);
         } else {

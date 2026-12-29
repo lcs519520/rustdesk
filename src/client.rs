@@ -694,8 +694,8 @@ impl Client {
         let direct_failures = interface.get_lch().read().unwrap().direct_failures;
         let mut connect_timeout = 0;
         const MIN_LOCAL: u64 = 2000;
-        const MIN_REMOTE: u64 = 4200;
-        const MAX_WITH_RELAY: u64 = 4800;
+        const MIN_REMOTE: u64 = 2200;
+        const MAX_WITH_RELAY: u64 = 2600;
         if is_local {
             connect_timeout = MIN_LOCAL;
         } else if relay_server.is_empty() {
@@ -2267,8 +2267,14 @@ impl LoginConfigHandler {
                 return None;
             }
         }
+        let view_only = self.get_toggle_option("view-only");
         let q = self.image_quality.clone();
-        if let Some(q) = self.get_image_quality_enum(&q, ignore_default) {
+        if q.is_empty() && !view_only {
+            // WanFeng default: Best image quality + 60 FPS for crisp desktop control.
+            msg.image_quality = ImageQuality::Best.into();
+            msg.custom_fps = 60;
+            *self.custom_fps.lock().unwrap() = Some(60);
+        } else if let Some(q) = self.get_image_quality_enum(&q, ignore_default) {
             msg.image_quality = q.into();
         } else if q == "custom" {
             let config = self.load_config();
@@ -2285,7 +2291,7 @@ impl LoginConfigHandler {
             msg.custom_image_quality = quality << 8;
             #[cfg(feature = "flutter")]
             if let Some(custom_fps) = self.options.get("custom-fps") {
-                let mut custom_fps = custom_fps.parse().unwrap_or(30);
+                let mut custom_fps = custom_fps.parse().unwrap_or(60);
                 if !allow_more && custom_fps > 30 {
                     custom_fps = 30;
                 }
@@ -2293,7 +2299,6 @@ impl LoginConfigHandler {
                 *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
             }
         }
-        let view_only = self.get_toggle_option("view-only");
         if view_only {
             msg.disable_keyboard = BoolOption::Yes.into();
         }

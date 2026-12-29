@@ -4,6 +4,8 @@ import 'package:auto_size_text_field/auto_size_text_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/widgets/connection_page_title.dart';
+import 'package:flutter_hbb/mobile/pages/scan_page.dart';
+import 'package:flutter_hbb/common/widgets/wanfeng_qr_connect.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -99,6 +101,12 @@ class _ConnectionPageState extends State<ConnectionPage> {
   /// Callback for the connect button.
   /// Connects to the selected peer.
   void onConnect() {
+    final raw = _idController.text.trim();
+    final wfTarget = parseWanFengQrPayload(raw);
+    if (wfTarget != null) {
+      connect(context, wfTarget.id, password: wfTarget.password);
+      return;
+    }
     var id = _idController.id;
     connect(context, id);
   }
@@ -333,6 +341,17 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         },
                         icon: Icon(Icons.clear, color: MyTheme.darkGray)),
                   )),
+              IconButton(
+                tooltip: '扫码连接',
+                icon: const Icon(Icons.qr_code_scanner_rounded,
+                    color: MyTheme.darkGray, size: 28),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ScanPage()),
+                  );
+                },
+              ),
               SizedBox(
                 width: 60,
                 height: 60,

@@ -11,7 +11,10 @@ use hbb_common::{anyhow::anyhow, bail, lazy_static, tokio::sync::oneshot, Result
 use serde_derive::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicI32, Ordering},
+        Arc, Mutex,
+    },
 };
 
 #[cfg(windows)]
@@ -38,6 +41,102 @@ pub const PRIVACY_MODE_IMPL_WIN_MAG: &str = "privacy_mode_impl_mag";
 pub const PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE: &str =
     "privacy_mode_impl_exclude_from_capture";
 pub const PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY: &str = "privacy_mode_impl_virtual_display";
+pub const WF_PRIVACY_LOCK_KEY: &str = "wf_privacy_lock";
+pub const WF_PHYSICAL_SCREEN_OFF_KEY: &str = "wf_physical_screen_off";
+
+static PRIVACY_LOCKED_BY_CONTROLLER: AtomicBool = AtomicBool::new(false);
+static PHYSICAL_SCREEN_OFF_CONN_ID: AtomicI32 = AtomicI32::new(0);
+#[cfg(windows)]
+static PHYSICAL_SCREEN_WATCHDOG_RUNNING: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub fn set_privacy_locked(locked: bool) {
+    PRIVACY_LOCKED_BY_CONTROLLER.store(locked, Ordering::SeqCst);
+}
+
+#[inline]
+pub fn is_privacy_locked() -> bool {
+    PRIVACY_LOCKED_BY_CONTROLLER.load(Ordering::SeqCst)
+}
+
+#[inline]
+pub fn get_physical_screen_off_conn_id() -> i32 {
+    PHYSICAL_SCREEN_OFF_CONN_ID.load(Ordering::SeqCst)
+}
+
+#[inline]
+pub fn is_physical_screen_off() -> bool {
+    get_physical_screen_off_conn_id() != INVALID_PRIVACY_MODE_CONN_ID
+}
+
+#[cfg(windows)]
+fn send_monitor_power(state: isize) {
+    use winapi::shared::basetsd::DWORD_PTR;
+    use winapi::um::winuser::{
+        mouse_event, SendMessageTimeoutW, HWND_BROADCAST, MOUSEEVENTF_MOVE, WM_SYSCOMMAND,
+    };
+    const WF_SC_MONITORPOWER: usize = 0xF170;
+    const WF_SMTO_ABORTIFHUNG: u32 = 0x0002;
+    unsafe {
+        let mut res: DWORD_PTR = 0;
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SYSCOMMAND,
+            WF_SC_MONITORPOWER,
+            state,
+            WF_SMTO_ABORTIFHUNG,
+            500,
+            &mut res as *mut DWORD_PTR,
+        );
+        if state < 0 {
+            // Nudge input state so display backlight reliably wakes up
+            mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
+        }
+    }
+}
+
+pub fn set_physical_screen_off(conn_id: i32, on: bool) {
+    #[cfg(windows)]
+    {
+        if on {
+            PHYSICAL_SCREEN_OFF_CONN_ID.store(conn_id, Ordering::SeqCst);
+            send_monitor_power(2);
+            if PHYSICAL_SCREEN_WATCHDOG_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                std::thread::spawn(|| {
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(2000));
+                        if PHYSICAL_SCREEN_OFF_CONN_ID.load(Ordering::SeqCst)
+                            == INVALID_PRIVACY_MODE_CONN_ID
+                        {
+                            break;
+                        }
+                        send_monitor_power(2);
+                    }
+                    PHYSICAL_SCREEN_WATCHDOG_RUNNING.store(false, Ordering::SeqCst);
+                });
+            }
+        } else {
+            let cur = PHYSICAL_SCREEN_OFF_CONN_ID.load(Ordering::SeqCst);
+            if cur != INVALID_PRIVACY_MODE_CONN_ID
+                && (conn_id == INVALID_PRIVACY_MODE_CONN_ID || cur == conn_id)
+            {
+                PHYSICAL_SCREEN_OFF_CONN_ID.store(INVALID_PRIVACY_MODE_CONN_ID, Ordering::SeqCst);
+                send_monitor_power(-1);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if on {
+            PHYSICAL_SCREEN_OFF_CONN_ID.store(conn_id, Ordering::SeqCst);
+        } else {
+            PHYSICAL_SCREEN_OFF_CONN_ID.store(INVALID_PRIVACY_MODE_CONN_ID, Ordering::SeqCst);
+        }
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "t", content = "c")]
@@ -157,6 +256,8 @@ pub fn init() -> Option<ResultType<()>> {
 
 #[inline]
 pub fn clear() -> Option<()> {
+    set_privacy_locked(false);
+    set_physical_screen_off(INVALID_PRIVACY_MODE_CONN_ID, false);
     Some(PRIVACY_MODE.lock().unwrap().as_mut()?.clear())
 }
 
@@ -275,13 +376,18 @@ fn turn_on_privacy_sync(impl_key: &str, conn_id: i32) -> Option<ResultType<bool>
 
 #[inline]
 pub fn turn_off_privacy(conn_id: i32, state: Option<PrivacyModeState>) -> Option<ResultType<()>> {
-    Some(
-        PRIVACY_MODE
-            .lock()
-            .unwrap()
-            .as_mut()?
-            .turn_off_privacy(conn_id, state),
-    )
+    if matches!(state, Some(PrivacyModeState::OffByPeer)) && is_privacy_locked() {
+        return Some(Err(anyhow!("Privacy mode exit is locked by controller")));
+    }
+    let res = PRIVACY_MODE
+        .lock()
+        .unwrap()
+        .as_mut()?
+        .turn_off_privacy(conn_id, state);
+    if res.is_ok() {
+        set_privacy_locked(false);
+    }
+    Some(res)
 }
 
 #[inline]

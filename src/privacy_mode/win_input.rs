@@ -204,6 +204,11 @@ pub extern "system" fn privacy_mode_hook_keyboard(
 
     unsafe {
         if (*ks).dwExtraInfo != enigo::ENIGO_INPUT_EXTRA_VALUE {
+            // When controller locks privacy mode, block ALL local keyboard input (including Ctrl+P)
+            // so the controlled side cannot exit privacy mode on its own.
+            if super::is_privacy_locked() {
+                return 1;
+            }
             // Disable alt key. Alt + Tab will switch windows.
             if (*ks).flags & LLKHF_ALTDOWN == LLKHF_ALTDOWN {
                 return 1;

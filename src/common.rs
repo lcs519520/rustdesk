@@ -2741,9 +2741,9 @@ pub async fn punch_udp_to(
 ) -> ResultType<(Arc<UdpSocket>, Option<bytes::BytesMut>)> {
     let mut retry_interval = Duration::from_millis(15);
     const MAX_INTERVAL: Duration = Duration::from_millis(100);
-    const MAX_TIME: Duration = Duration::from_secs(6);
-    const BIRTHDAY_AUX_SOCKETS: usize = 224;
-    const BIRTHDAY_SPRAY_PER_ROUND: usize = 320;
+    const MAX_TIME: Duration = Duration::from_secs(4);
+    const BIRTHDAY_AUX_SOCKETS: usize = 64;
+    const BIRTHDAY_SPRAY_PER_ROUND: usize = 160;
     let mut packets_sent = 0usize;
     let mut target_addr = peer_addr;
     let mut learned = false;
@@ -2850,19 +2850,9 @@ pub async fn punch_udp_to(
                             rng_seed,
                             cancel_rx.clone(),
                         ));
-                    } else if !learned && total_elapsed >= Duration::from_millis(1100) && birthday_rounds == 1 {
+                    } else if !learned && total_elapsed >= Duration::from_millis(950) && birthday_rounds == 1 {
                         birthday_rounds = 2;
                         rng_seed = rng_seed.wrapping_add(0xbf58_476d_1ce4_e5b9);
-                        tokio::spawn(send_birthday_spray(
-                            socket.clone(),
-                            all_ips.clone(),
-                            BIRTHDAY_SPRAY_PER_ROUND,
-                            rng_seed,
-                            cancel_rx.clone(),
-                        ));
-                    } else if !learned && total_elapsed >= Duration::from_millis(2100) && birthday_rounds == 2 {
-                        birthday_rounds = 3;
-                        rng_seed = rng_seed.wrapping_add(0x94d0_49bb_1331_11eb);
                         tokio::spawn(send_birthday_spray(
                             socket.clone(),
                             all_ips.clone(),

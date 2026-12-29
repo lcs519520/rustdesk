@@ -19,6 +19,8 @@ import 'package:flutter_hbb/models/peer_tab_model.dart';
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/peer_tab_page.dart';
+import '../../common/widgets/wanfeng_qr_connect.dart';
+import '../../common/widgets/wanfeng_invite.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
@@ -304,6 +306,16 @@ class _ConnectionPageState extends State<ConnectionPage>
       {bool isFileTransfer = false,
       bool isViewCamera = false,
       bool isTerminal = false}) {
+    final raw = _idEditingController.text.trim();
+    final wfTarget = parseWanFengQrPayload(raw);
+    if (wfTarget != null) {
+      connect(context, wfTarget.id,
+          password: wfTarget.password.isEmpty ? null : wfTarget.password,
+          isFileTransfer: isFileTransfer,
+          isViewCamera: isViewCamera,
+          isTerminal: isTerminal);
+      return;
+    }
     var id = _idController.id;
     connect(context, id,
         isFileTransfer: isFileTransfer,
@@ -623,6 +635,53 @@ class _ConnectionPageState extends State<ConnectionPage>
             Padding(
               padding: const EdgeInsets.only(top: 13.0),
               child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Tooltip(
+                  message: '打开群晖浏览器远程控制台',
+                  child: SizedBox(
+                    height: 32.0,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF059669),
+                        side: BorderSide(
+                            color: const Color(0xFF059669).withOpacity(0.45)),
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                      ),
+                      onPressed: openWanFengWebConsole,
+                      icon: const Icon(Icons.public_rounded, size: 15),
+                      label: const Text('浏览器远程', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: '扫码 / 识图 / 口令快捷连接',
+                  child: SizedBox(
+                    height: 32.0,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF2575D6),
+                        side: BorderSide(
+                            color: const Color(0xFF2575D6).withOpacity(0.45)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                      ),
+                      onPressed: () {
+                        showWanFengDesktopScanDialog(context, (id, pwd) {
+                          connect(context, id,
+                              password: pwd.isEmpty ? null : pwd);
+                        });
+                      },
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 15),
+                      label: const Text('扫码连接', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 SizedBox(
                   height: 32.0,
                   child: ElevatedButton(

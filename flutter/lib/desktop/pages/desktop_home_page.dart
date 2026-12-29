@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
 import 'package:flutter_hbb/common/widgets/custom_password.dart';
+import 'package:flutter_hbb/common/widgets/wanfeng_qr_connect.dart';
+import 'package:flutter_hbb/common/widgets/wanfeng_invite.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -50,6 +52,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   var watchIsInputMonitoring = false;
   var watchIsCanRecordAudio = false;
   Timer? _updateTimer;
+  final WanFengInviteWatcher _inviteWatcher = WanFengInviteWatcher();
   bool isCardClosed = false;
 
   final RxBool _editHover = false.obs;
@@ -350,6 +353,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                   child: Icon(Icons.copy_rounded,
                                       size: 14, color: c.accentBlue),
                                 ),
+                                const SizedBox(width: 5),
+                                LiquidGlassButton(
+                                  tooltip: '扫码连接二维码',
+                                  tone: GlassButtonTone.blue,
+                                  width: 28,
+                                  height: 28,
+                                  radius: 8,
+                                  padding: EdgeInsets.zero,
+                                  onTap: () {
+                                    showWanFengQrDialog(
+                                      context,
+                                      id: model.serverId.text,
+                                      password: model.serverPasswd.text,
+                                    );
+                                  },
+                                  child: Icon(Icons.qr_code_2_rounded,
+                                      size: 15, color: c.accentBlue),
+                                ),
                               ],
                             ),
 
@@ -509,6 +530,37 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                                 color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      LiquidGlassButton(
+                        tone: GlassButtonTone.blue,
+                        width: double.infinity,
+                        height: 32,
+                        radius: 10,
+                        padding: EdgeInsets.zero,
+                        onTap: () {
+                          showWanFengInviteDialog(
+                            context,
+                            myId: model.serverId.text,
+                            password: model.serverPasswd.text,
+                          );
+                        },
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.support_agent_rounded,
+                                size: 14, color: c.accentBlue),
+                            const SizedBox(width: 5),
+                            Text(
+                              '主动邀请协助',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: c.accentBlue,
                               ),
                             ),
                           ],
@@ -1065,6 +1117,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
+    if (!bind.isIncomingOnly()) {
+      _inviteWatcher.start(
+        () => context,
+        () => gFFI.serverModel.serverId.text,
+      );
+    }
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();
@@ -1244,6 +1302,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   @override
   void dispose() {
+    _inviteWatcher.dispose();
     _uniLinksSubscription?.cancel();
     Get.delete<RxBool>(tag: 'stop-service');
     _updateTimer?.cancel();

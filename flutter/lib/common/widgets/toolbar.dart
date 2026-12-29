@@ -755,6 +755,15 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
 
 var togglePrivacyModeTime = DateTime.now().subtract(const Duration(hours: 1));
 
+final Map<String, RxBool> _wfPrivacyLockStates = {};
+final Map<String, RxBool> _wfPhysicalScreenOffStates = {};
+
+RxBool _wfPrivacyLockState(String id) =>
+    _wfPrivacyLockStates.putIfAbsent(id, () => false.obs);
+
+RxBool _wfPhysicalScreenOffState(String id) =>
+    _wfPhysicalScreenOffStates.putIfAbsent(id, () => false.obs);
+
 List<TToggleMenu> toolbarPrivacyMode(
     RxString privacyModeState, BuildContext context, String id, FFI ffi) {
   final ffiModel = ffi.ffiModel;
@@ -801,9 +810,10 @@ List<TToggleMenu> toolbarPrivacyMode(
     return [];
   }
 
+  final List<TToggleMenu> items;
   if (privacyModeImpls.length == 1) {
     final implKey = (privacyModeImpls[0] as List<dynamic>)[0] as String;
-    return [
+    items = [
       getDefaultMenu((sid, opt) async {
         bind.sessionTogglePrivacyMode(
             sessionId: sid, implKey: implKey, on: privacyModeState.isEmpty);
@@ -811,7 +821,7 @@ List<TToggleMenu> toolbarPrivacyMode(
       })
     ];
   } else {
-    return privacyModeImpls.map((e) {
+    items = privacyModeImpls.map((e) {
       final implKey = (e as List<dynamic>)[0] as String;
       final implName = (e)[1] as String;
       return TToggleMenu(
@@ -825,6 +835,39 @@ List<TToggleMenu> toolbarPrivacyMode(
           });
     }).toList();
   }
+
+  final enabled = !ffi.ffiModel.viewOnly;
+  final lockState = _wfPrivacyLockState(id);
+  final screenOffState = _wfPhysicalScreenOffState(id);
+  items.add(TToggleMenu(
+    child: const Text('禁止被控端退出隐私模式'),
+    value: lockState.value,
+    onChanged: enabled
+        ? (value) {
+            if (value == null) return;
+            lockState.value = value;
+            bind.sessionTogglePrivacyMode(
+                sessionId: sessionId, implKey: 'wf_privacy_lock', on: value);
+            showToast(value ? '已锁定：禁止被控端自行退出隐私模式' : '已解除隐私模式退出锁定');
+          }
+        : null,
+  ));
+  items.add(TToggleMenu(
+    child: const Text('关闭物理屏幕（熄屏）'),
+    value: screenOffState.value,
+    onChanged: enabled
+        ? (value) {
+            if (value == null) return;
+            screenOffState.value = value;
+            bind.sessionTogglePrivacyMode(
+                sessionId: sessionId,
+                implKey: 'wf_physical_screen_off',
+                on: value);
+            showToast(value ? '已发送物理熄屏指令' : '已恢复被控端物理屏幕');
+          }
+        : null,
+  ));
+  return items;
 }
 
 List<TToggleMenu> toolbarKeyboardToggles(FFI ffi) {

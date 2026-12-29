@@ -18,6 +18,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../consts.dart';
 import '../common.dart';
 import '../common/widgets/overlay.dart';
+import '../common/widgets/wanfeng_qr_connect.dart';
 import '../main.dart';
 import 'model.dart';
 
@@ -351,6 +352,11 @@ class ChatModel with ChangeNotifier {
       return;
     }
     if (text.isEmpty) return;
+    if (text.startsWith('\x01WF_CMD_RES:')) {
+      WanFengCommandBus.dispatch(
+          session.id, text.substring('\x01WF_CMD_RES:'.length));
+      return;
+    }
     if (desktopType == DesktopType.cm) {
       if (!gFFI.serverModel.hideCm) await showCmWindow();
     }
